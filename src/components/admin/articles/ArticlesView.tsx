@@ -19,7 +19,7 @@ import type { PostListResult } from "@/lib/admin/posts";
 import { isPastSiteDate } from "@/lib/admin/site-time";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "@/lib/i18n";
-import { siteDay, siteRelative, siteTime, statusLabel } from "./article-i18n";
+import { siteDay, siteRelative, siteTime, statusLabel, splitName } from "./article-i18n";
 import type { CategoryNode } from "@/lib/admin/categories";
 import type { AuthorOption } from "@/lib/admin/users";
 
@@ -62,15 +62,6 @@ function missedSchedule(status: string, dateRaw: string): boolean {
 }
 const labelOf = (opts: { label: string; value: string }[], value: string) =>
   opts.find((o) => o.value === value)?.label ?? value;
-
-/** WordPress display names here are often "Khmer | English" (measured on the
- *  live author list 2026-11-05); others are English only. English leads, the
- *  Khmer rides under it — "" when there is none. */
-function splitName(name: string): { en: string; km: string } {
-  const i = name.indexOf("|");
-  if (i < 0) return { en: name.trim(), km: "" };
-  return { en: name.slice(i + 1).trim(), km: name.slice(0, i).trim() };
-}
 
 function initialsOf(name: string): string {
   const parts = name.replace(/^(mr|ms|mrs|m)\.?\s+/i, "").split(/\s+/).filter(Boolean);

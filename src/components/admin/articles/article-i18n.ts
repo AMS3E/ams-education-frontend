@@ -85,3 +85,12 @@ export function storiesLabel(t: Translate, n: number, intl: string): string {
   const count = n.toLocaleString(intl);
   return n === 1 ? t("articles.count.story", { count }) : t("articles.count.stories", { count });
 }
+
+/** WordPress display names here are often "Khmer | English" (measured on the
+ *  live author list 2026-11-05); others are English only. English leads, the
+ *  Khmer rides under it — "" when there is none. */
+export function splitName(name: string): { en: string; km: string } {
+  const i = name.indexOf("|");
+  if (i < 0) return { en: name.trim(), km: "" };
+  return { en: name.slice(i + 1).trim(), km: name.slice(0, i).trim() };
+}

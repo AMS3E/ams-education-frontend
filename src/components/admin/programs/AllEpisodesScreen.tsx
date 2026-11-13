@@ -12,7 +12,7 @@ import Dialog from "../Dialog";
 import RefreshButton from "../RefreshButton";
 import ProgramsTabs from "./ProgramsTabs";
 import { useI18n } from "../i18n";
-import { siteDay } from "../articles/article-i18n";
+import { siteDay, splitName } from "../articles/article-i18n";
 import { useEpisodeIndex, useScreenRefresh, adminKeys } from "@/lib/admin/queries";
 import { moveEpisodesAction, trashEpisodesAction, showSeasonsAction, matchingEpisodeIdsAction, type BulkResult } from "@/lib/admin/episode-bulk-actions";
 import { purgeLegacyCacheAction } from "@/lib/admin/cache-actions";
@@ -185,6 +185,7 @@ export default function AllEpisodesScreen() {
             </Th>
             <Th>{t("programs.all.colEpisode")}</Th>
             <Th>{t("programs.all.colProgram")}</Th>
+            <Th width="180px">{t("common.author")}</Th>
             <Th width="130px">{t("programs.all.colStatus")}</Th>
             <Th width="140px">{t("programs.all.colDate")}</Th>
           </tr>
@@ -196,6 +197,7 @@ export default function AllEpisodesScreen() {
                   <Td><Bar w={18} h={18} /></Td>
                   <Td><Bar w={260} h={14} /></Td>
                   <Td><Bar w={140} h={14} /></Td>
+                  <Td><Bar w={110} h={14} /></Td>
                   <Td><Bar w={70} h={14} /></Td>
                   <Td><Bar w={90} h={14} /></Td>
                 </tr>
@@ -309,6 +311,7 @@ function Row({ e, picked, disabled, onPick, locale }: { e: IndexedEpisode; picke
   const { t } = useI18n();
   const status = e.status === "publish" ? "Published" : e.status === "pending" ? "Pending" : "Draft";
   const statusText = e.status === "publish" ? t("status.published") : e.status === "pending" ? t("status.pending") : t("status.draft");
+  const author = splitName(e.author ?? "");
   return (
     <Tr selected={picked}>
       <Td style={{ verticalAlign: "top" }}>
@@ -355,6 +358,23 @@ function Row({ e, picked, disabled, onPick, locale }: { e: IndexedEpisode; picke
           </>
         ) : (
           <Badge tone="warn">{t("programs.all.noProgram")}</Badge>
+        )}
+      </Td>
+      <Td>
+        {/* Same two-line name as the Articles list: English, Khmer under it. */}
+        {author.en || author.km ? (
+          <>
+            <div title={e.author} className={css({ fontSize: "13.5px", fontWeight: 500, lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" })}>
+              {author.en || author.km}
+            </div>
+            {author.en && author.km ? (
+              <div className={css({ fontSize: "12.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" })} style={{ color: ac.muted }}>
+                {author.km}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <span style={{ color: ac.muted }}>—</span>
         )}
       </Td>
       <Td>

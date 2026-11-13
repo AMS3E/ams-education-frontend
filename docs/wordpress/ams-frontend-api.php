@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AMS Frontend API
  * Description: General-purpose endpoints for the AMS Education Next.js frontend (add new ones here as needed). Read-only + a standalone hero-slider embed + the homepage featured-program picker + anonymous REST commenting + per-user login tokens for authenticated writes + program custom-meta exposed to REST + skips AMS Cache's synchronous page warmer on dashboard writes (96s -> under 1s). Self-contained — deactivate/delete anytime with zero effect on anything else.
- * Version:     1.31.0
+ * Version:     1.32.0
  * Author:      Soth Kimleng
  *
  * Standalone "add endpoints as needed" API file, separate from the legacy
@@ -152,6 +152,10 @@
  *        silent removal of a season that became empty (1.28.0's explicit
  *        delete replaces it), and an unused `web/episode/sync` route plus the
  *        `ams_season_sync` field on episode writes.
+ *
+ *  All Episodes author (1.32.0): each `episodes-index` item also carries
+ *        `author`, the display name of the WordPress user who made the
+ *        episode ("" when that user is gone). Read-only; nothing else changes.
  *
  *  All Episodes (1.31.0): new GET `episodes-index` (every episode with its
  *        program, a "No program" filter and counts, plus the programs the
@@ -2512,7 +2516,7 @@ function ams_afa_episodes_index( WP_REST_Request $req ) {
 
     $programs = ams_afa_episode_programs();
     $rows     = $wpdb->get_results(
-        "SELECT p.ID, p.post_title, p.post_status, p.post_date,
+        "SELECT p.ID, p.post_title, p.post_status, p.post_date, p.post_author,
                 MAX(CASE WHEN m.meta_key = '_tv_show_id' THEN m.meta_value END) AS show_id,
                 MAX(CASE WHEN m.meta_key = '_tv_show_season_id' THEN m.meta_value END) AS season_id,
                 MAX(CASE WHEN m.meta_key = '_episode_number' THEN m.meta_value END) AS label
@@ -2546,6 +2550,7 @@ function ams_afa_episodes_index( WP_REST_Request $req ) {
     $total  = count( $hits );
     $slice  = array_slice( $hits, ( $page - 1 ) * $per_page, $per_page );
     $season = array(); // show id => _seasons, read once per show on this page
+    $people = array(); // user id => display name, read once per author on this page
     $items  = array();
     foreach ( $slice as $r ) {
         $sid  = (int) $r->show_id;
@@ -2559,6 +2564,11 @@ function ams_afa_episodes_index( WP_REST_Request $req ) {
             $idx  = (int) $r->season_id;
             $name = isset( $season[ $sid ][ $idx ]['name'] ) ? trim( (string) $season[ $sid ][ $idx ]['name'] ) : '';
         }
+        $uid = (int) $r->post_author;
+        if ( ! isset( $people[ $uid ] ) ) {
+            $u              = $uid > 0 ? get_userdata( $uid ) : false;
+            $people[ $uid ] = $u ? html_entity_decode( (string) $u->display_name, ENT_QUOTES, 'UTF-8' ) : '';
+        }
         $thumb   = get_post_thumbnail_id( (int) $r->ID );
         $items[] = array(
             'id'           => (int) $r->ID,
@@ -2570,6 +2580,7 @@ function ams_afa_episodes_index( WP_REST_Request $req ) {
             'programTitle' => $prog ? html_entity_decode( $prog[1], ENT_QUOTES, 'UTF-8' ) : '',
             'programType'  => $prog ? $prog[3] : '',
             'season'       => $name,
+            'author'       => $people[ $uid ],
             'thumbnail'    => $thumb ? (string) wp_get_attachment_image_url( $thumb, 'medium' ) : '',
             'permalink'    => 'publish' === $r->post_status ? (string) get_permalink( (int) $r->ID ) : '',
         );

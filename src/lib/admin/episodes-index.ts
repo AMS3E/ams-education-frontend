@@ -30,6 +30,9 @@ export interface IndexedEpisode {
   programType: "movie" | "tv_show" | "";
   /** The WordPress season it sits in ("" when none or no program). */
   season: string;
+  /** Display name of the user who made it, often "Khmer | English"; "" when
+   *  that user is gone or the plugin is older than afa 1.32.0. */
+  author?: string;
   thumbnail: string;
   /** Public page; "" unless published. */
   permalink: string;
