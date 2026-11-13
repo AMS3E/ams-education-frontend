@@ -5,7 +5,7 @@ import { ac } from "@/components/admin/tokens";
 import { ADMIN_FONT_STACK, adminFont } from "@/components/admin/font";
 import LoginForm from "@/components/admin/LoginForm";
 import DepartmentCredit from "@/components/admin/DepartmentCredit";
-import { getValidatedSession } from "@/lib/auth/session";
+import { checkSessionWithWordPress } from "@/lib/auth/session";
 import { adminTitleT } from "@/lib/admin/title";
 import { I18nProvider } from "@/components/admin/i18n";
 import { getLocale, getT } from "@/lib/i18n/server";
@@ -36,13 +36,15 @@ export const viewport: Viewport = {
 // Top-level route (outside the (site) and /admin shells) so the sign-in screen
 // renders on the thin root layout alone — no public nav, no admin sidebar.
 //
-// Bounce already-signed-in users to /admin here (not in the proxy): getSession()
-// validates the token against WordPress, so a stale-but-present cookie correctly
-// falls through to the form instead of ping-ponging with the layout's redirect.
+// Bounce already-signed-in users to /admin here (not in the proxy). The key is
+// checked with WordPress itself, not the cached user cookie: a key WordPress
+// refuses goes to /login/expired, which deletes the cookies and comes back
+// here to the form. Trusting the cache made a dead key loop /login <-> /admin
+// (2026-11-14). WordPress unreachable: the form shows and nothing is deleted.
 export default async function LoginPage() {
-  // Validated against WordPress, not the cached user cookie: an expired token
-  // would otherwise bounce /login -> /admin -> /login.
-  if (await getValidatedSession()) redirect("/admin");
+  const state = await checkSessionWithWordPress();
+  if (state === "valid") redirect("/admin");
+  if (state === "rejected") redirect("/login/expired");
   // This page sits outside the admin layout, so it carries its own language
   // provider: the cookie's choice applies to the sign-in screen too.
   const locale = await getLocale();

@@ -179,18 +179,29 @@ export const getSession = cache(async (): Promise<Session | null> => {
 });
 
 /**
- * Validate a session token against WordPress even when the cached user cookie
- * is present. This is intentionally reserved for /login: trusting the cached
- * user there can bounce an expired token back to /admin, whose first protected
- * request redirects straight back to /login.
+ * Ask WordPress, never the cached user cookie, whether this browser's key
+ * still works. "rejected" only on a definite 401/403 (password changed, user
+ * deleted, security keys rotated); a network error or a 5xx is "unreachable",
+ * so a WordPress hiccup never signs anyone out. Used by /login and
+ * /login/expired to break the sign-in loop (2026-11-14): getSession() trusts
+ * the cached user cookie, so on its own it called a dead key "signed in" and
+ * /login sent the browser back to /admin, which sent it to /login again.
  */
-export const getValidatedSession = cache(async (): Promise<Session | null> => {
+export async function checkSessionWithWordPress(): Promise<"none" | "valid" | "rejected" | "unreachable"> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const user = await fetchMe(token);
-  return user ? { token, user } : null;
-});
+  if (!token) return "none";
+  try {
+    const res = await fetch(`${BASE}/wp/v2/web/me`, {
+      headers: { accept: "application/json", "X-AMS-Token": token },
+      cache: "no-store",
+    });
+    if (res.ok) return "valid";
+    return res.status === 401 || res.status === 403 ? "rejected" : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
 
 /** Session or bust: redirects to /login when there is none. */
 export async function requireSession(): Promise<Session> {
