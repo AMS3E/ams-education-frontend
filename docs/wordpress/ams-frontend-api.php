@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AMS Frontend API
  * Description: General-purpose endpoints for the AMS Education Next.js frontend (add new ones here as needed). Read-only + a standalone hero-slider embed + the homepage featured-program picker + anonymous REST commenting + per-user login tokens for authenticated writes + program custom-meta exposed to REST + skips AMS Cache's synchronous page warmer on dashboard writes (96s -> under 1s). Self-contained — deactivate/delete anytime with zero effect on anything else.
- * Version:     1.28.0
+ * Version:     1.29.0
  * Author:      Soth Kimleng
  *
  * Standalone "add endpoints as needed" API file, separate from the legacy
@@ -143,7 +143,7 @@
  *        (ams_afa_slider_alias) rather than from a hand-kept list.
  *
  * ── Behaviour changes ────────────────────────────────────────────────────────
- *  EDUCATION EDITION (2026-11-13): infotainment's 1.28.0 as-is, except the
+ *  EDUCATION EDITION (2026-11-13): infotainment's 1.29.0 as-is, except the
  *        embed origins (ams_afa_embed_origins). Education's own line ran
  *        1.22.5 -> 1.23.0 (the article placeholder, = infotainment 1.24.0) ->
  *        1.24.0 (dropped the category-permalink writer). From here all three
@@ -152,6 +152,13 @@
  *        silent removal of a season that became empty (1.28.0's explicit
  *        delete replaces it), and an unused `web/episode/sync` route plus the
  *        `ams_season_sync` field on episode writes.
+ *
+ *  Episode address (1.29.0): an episode made from the DASHBOARD never got a
+ *        Custom Permalinks address (the hand-made ones are typed in wp-admin),
+ *        so WordPress served it at /episode/<slug>/. On its first publish
+ *        through REST it now gets program/<program>/<sXeY> from its label
+ *        (owner, 2026-11-13: /program/{program}/{ep} on all three sites).
+ *        Never touches an address that exists.
  *
  *  Delete empty season (1.28.0): the old sync created a season for any "S2"
  *        label and nothing ever removed it once its episodes moved or went to
@@ -2301,6 +2308,87 @@ function ams_afa_program_address( $post ) {
     );
     if ( $taken ) {
         error_log( '[ams-afa] program address ' . $address . ' already belongs to post ' . $taken . '; movie ' . $post->ID . ' keeps /movie/' );
+        return;
+    }
+    update_post_meta( $post->ID, 'custom_permalink', $address );
+    foreach ( array( $address, $address . '/' ) as $path ) {
+        wp_cache_delete( 'cp$_' . str_replace( '/', '-', $path ) . '_#cp', 'custom_permalinks' );
+    }
+}
+
+/* ─────────── Episode address on dashboard saves  (program/<program>/<sXeY>) ── */
+
+/**
+ * 1.29.0. Hand-made episodes carry a Custom Permalinks address typed in
+ * wp-admin (economy: `program/financial-talk/s1e12`); an episode created from
+ * the DASHBOARD never got one, so WordPress served it at /episode/<slug>/
+ * (measured 2026-11-13 on all three sites). Owner's rule, the same day:
+ * /program/{program}/{ep} everywhere, for every program from now on.
+ *
+ * So: after a core-REST write of a PUBLISHED `episode` with no address yet,
+ * write `<program address>/s<season>e<episode>`:
+ *   - the program is the movie whose `_khi_tv_show_id` is this episode's
+ *     `_tv_show_id`; its own address (`program/soth-kimleng`, or a deeper
+ *     hand-typed `program/digital/daily-feed`) is the base, else
+ *     `program/<movie slug>` when that slug is Latin;
+ *   - the code comes from the "S2:E8" label (ams_afa_label_numbers: the season
+ *     after the S, the episode the LAST number), lower-case: `s2e8`.
+ * Only on publish, and only once: a live address is never rewritten, so a
+ * draft whose label still changes gets its address when it goes live. Never
+ * touches an address that exists (typed or written here before); skips one
+ * another post already holds. Clears the same Custom Permalinks cache keys as
+ * the program writer above.
+ */
+add_action( 'rest_after_insert_episode', 'ams_afa_episode_address', 25, 1 );
+
+function ams_afa_episode_address( $post ) {
+    global $wpdb;
+    if ( ! $post instanceof WP_Post || 'episode' !== $post->post_type || 'publish' !== $post->post_status ) {
+        return;
+    }
+    if ( '' !== trim( (string) get_post_meta( $post->ID, 'custom_permalink', true ) ) ) {
+        return; // An address exists (typed, or written here before): leave it.
+    }
+    list( $season, $number ) = ams_afa_label_numbers( get_post_meta( $post->ID, '_episode_number', true ) );
+    if ( $season < 1 || $number < 1 ) {
+        return; // No usable "S1:E1" label: leave WordPress's own address.
+    }
+    $show_id = (int) get_post_meta( $post->ID, '_tv_show_id', true );
+    if ( $show_id < 1 ) {
+        return;
+    }
+    $movie_id = (int) $wpdb->get_var(
+        $wpdb->prepare(
+            "SELECT pm.post_id FROM {$wpdb->postmeta} pm
+             INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+             WHERE pm.meta_key = '_khi_tv_show_id' AND pm.meta_value = %s
+               AND p.post_type = 'movie' AND p.post_status NOT IN ('trash', 'auto-draft')
+             ORDER BY p.ID ASC LIMIT 1",
+            (string) $show_id
+        )
+    );
+    if ( $movie_id < 1 ) {
+        return;
+    }
+    $base = trim( (string) get_post_meta( $movie_id, 'custom_permalink', true ), '/' );
+    if ( 0 !== strpos( $base, 'program/' ) ) {
+        $movie_slug = (string) get_post_field( 'post_name', $movie_id );
+        if ( ! preg_match( '/^[a-z0-9][a-z0-9-]*$/', $movie_slug ) ) {
+            return; // No Latin program address to build on.
+        }
+        $base = 'program/' . $movie_slug;
+    }
+    $address = $base . '/s' . $season . 'e' . $number;
+    $taken   = $wpdb->get_var(
+        $wpdb->prepare(
+            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = 'custom_permalink' AND meta_value IN (%s, %s) AND post_id <> %d LIMIT 1",
+            $address,
+            $address . '/',
+            $post->ID
+        )
+    );
+    if ( $taken ) {
+        error_log( '[ams-afa] episode address ' . $address . ' already belongs to post ' . $taken . '; episode ' . $post->ID . ' keeps /episode/' );
         return;
     }
     update_post_meta( $post->ID, 'custom_permalink', $address );

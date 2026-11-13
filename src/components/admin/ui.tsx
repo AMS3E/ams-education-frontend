@@ -559,7 +559,10 @@ const DELETE_LOOKS: Record<DeleteLook, string> = {
     color: "var(--colors-admin-danger)",
     borderRadius: "4px",
     _pointerHover: { textDecoration: "underline", textUnderlineOffset: "2px" },
-    "&[data-armed]": { ...deleteArmed, padding: "1px 6px" },
+    // Armed: a pill with room for Khmer's stacked vowels, which a 1px pad and
+    // the button's tight line-height clipped (owner, 2026-11-13). The negative
+    // block margin cancels the extra padding so the row doesn't jump.
+    "&[data-armed]": { ...deleteArmed, padding: "3px 10px", margin: "-3px 0", lineHeight: 1.6, borderRadius: "999px" },
   }),
   icon: css({
     padding: 0,

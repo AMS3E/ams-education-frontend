@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import { css, cx } from "@/styled-system/css";
 import { ac, type Status } from "../tokens";
 import { Icon } from "../icons";
-import { Button, Checkbox, EmptyState, IconButton, fieldClass, Input, Segmented, StatusPill, Textarea, TextButton, Toast, RemovableChip, ReplaceStrip, PictureSlotEmpty, pictureSlotClass, iconButtonClass } from "../ui";
+import { Button, Checkbox, EmptyState, IconButton, fieldClass, Input, Segmented, StatusPill, Textarea, TextButton, RemovableChip, ReplaceStrip, PictureSlotEmpty, pictureSlotClass, iconButtonClass } from "../ui";
 import Dialog from "../Dialog";
 import { optionClass, popPanelClass } from "../Popover";
 import type { EditablePost, PostTemplate } from "@/lib/admin/post-edit";
@@ -537,16 +537,6 @@ export default function ArticleEditor({
   /** The title as it stood when the publish question opened (the title is an
    *  uncontrolled contentEditable, read from its ref only in handlers). */
   const [reviewTitle, setReviewTitle] = useState("");
-
-  /** Snackbar for warnings that must interrupt (blocking a publish) — the top
-   *  bar's quiet status line is easy to miss with your eyes on the button. */
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = (text: string) => {
-    setToast(text);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 6000);
-  };
 
   /* ---- Snapshot + dirtiness ------------------------------------------- */
 
@@ -1138,11 +1128,11 @@ export default function ArticleEditor({
   }
 
   /** Take the writer to the slug field: it lives in the SEO panel under the
-   *  article, so the toast says where and the scroll shows it. (Owner's call,
+   *  article, and the scroll plus the field's red edge show it. No toast
+   *  (owner, 2026-11-13: the field itself is the signal). (Owner's call,
    *  2026-08-27: this, not a slug field inside the publish dialog — a second
    *  form popping up is exactly the kind of thing that confuses a writer.) */
   const promptForSlug = () => {
-    showToast(t("articles.save.needSlug"));
     const el = document.getElementById("seo-slug");
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
     el?.focus({ preventScroll: true });
@@ -1165,7 +1155,6 @@ export default function ArticleEditor({
       if (!slug.trim()) {
         promptForSlug();
       } else {
-        setToast(null); // the slug hint from a previous press must not sit under the question
         setReviewTitle((titleRef.current ? titleRef.current.innerText : titleTextRef.current).trim());
         setConfirmPublish(true);
       }
@@ -1655,7 +1644,6 @@ export default function ArticleEditor({
       ) : null}
 
       {/* The blocking-warning snackbar. role="alert" so it is announced. */}
-      {toast ? <Toast onDismiss={() => setToast(null)}>{toast}</Toast> : null}
 
       {/* Going Published -> anything else. Rendered here with the other
           overlays, not in the sidebar that set the status. */}

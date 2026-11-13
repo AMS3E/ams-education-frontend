@@ -36,7 +36,7 @@ Most writes are **server actions**: functions the screen calls on the server, wi
 
 ## AMS Frontend API
 
-**Ours.** The plugin `ams-frontend-api.php` (source in `docs/wordpress/`, version 1.28.0 in this repo). It is installed and active. Every path below starts with `https://infotainment.ams.com.kh/wp-json`.
+**Ours.** The plugin `ams-frontend-api.php` (source in `docs/wordpress/`, version 1.29.0 in this repo). It is installed and active. Every path below starts with `https://infotainment.ams.com.kh/wp-json`.
 
 > **Same street, two owners.** Our plugin and AMS3E-API (not ours) both put their routes under `/wp/v2/web/`. The path alone does not tell you who owns a route. The lists on this page do.
 
