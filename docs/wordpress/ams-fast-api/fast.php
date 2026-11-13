@@ -83,7 +83,7 @@
  * grid drew blown up and blurry.
  * EDUCATION EDITION: identical to infotainment's 1.12.1 except AMS_FAST_CDN_BASE
  * (the `education` bucket). Education jumped here from its own 1.8.5 on
- * 2026-11-13.
+ * 2026-11-13. Also its own menu allow-list (ams_fast_public_menus).
  * Gates: users + roles require list_users; media requires edit_posts;
  * settings requires manage_options; programs/program/episode require the
  * (derived) program caps; profile is always the token's own user.
@@ -4573,11 +4573,13 @@ function ams_fast_res_pub_programs() {
  *  public site has no business reading arbitrary menus by name. */
 function ams_fast_public_menus() {
 	return array(
-		// The program-icon strip under the main nav (មាតិកាឌីជីថល).
-		'ams-infotainment-third-menu',
-		// Registered for the same strip on mobile + the secondary row.
-		'ams-infotainment-mobile',
-		'ams-infotainment-secondary-menu',
+		// The program-icon strip under the main nav (មាតិកាឌីជីថល). EDUCATION:
+		// this site's own menus (homepage markup, 2026-11-13), not
+		// infotainment's, which don't exist here.
+		'secondary-nav-v3-menu',
+		// The mobile menu + the secondary row.
+		'ams-education-mobile',
+		'ams-economy-secondary',
 	);
 }
 

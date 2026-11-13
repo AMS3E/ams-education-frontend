@@ -16,7 +16,11 @@ export const DEFAULT_STATUSES = "publish,future,draft,pending";
  *  Lives here rather than in lib/admin/menus.ts because the Menus screen is a
  *  Client Component: value-importing it from that module would pull adminFetch
  *  (and next/headers with it) into the browser bundle. */
-export const PROGRAM_ICON_MENU = "ams-infotainment-third-menu";
+// EDUCATION: the strip is `secondary-nav-v3-menu` on this WordPress (the live
+// homepage's #menu-secondary-nav-v3-menu, the one menu whose items carry
+// icons; measured 2026-11-13). The clone had kept infotainment's slug, which
+// this site doesn't have, so the Menus screen found nothing.
+export const PROGRAM_ICON_MENU = "secondary-nav-v3-menu";
 
 /** The post type a program IS (its movie post; the companion tv_show is only
  *  an episode container). A strip item tied to a program is a WordPress
