@@ -5,6 +5,25 @@ general one: Session 14 is the public menu, Session 15 the public fast read
 path, Session 20 the public site's article sliders. Entries are chronological,
 not split by area, because most of them touch both.
 
+## PORT (2026-11-13 to 11-14): infotainment's later work, up to 7a3d7a6
+
+After the big port below, each later infotainment change was brought over as
+its own commit (cf34335 1954325 331774c 48c5162 b202b46 6a27a80). Details are in infotainment's session log,
+Sessions 69-72:
+- publish review dialog (infotainment 116f1fa);
+- Menus finds this site's program strip: `secondary-nav-v3-menu`, not
+  infotainment's `ams-infotainment-third-menu` (fix found here);
+- episode addresses `/program/{program}/sXeY` (afa 1.29.0), trashed copies
+  no longer block an address (1.30.0), All episodes page (1.31.0);
+- All episodes Author column (1.32.0);
+- sign-in loop fix: /login asks WordPress through
+  `checkSessionWithWordPress()` and a refused key goes to `/login/expired`,
+  which deletes the session cookies. This replaces this repo's own
+  `getValidatedSession`; logout on a 401 is kept.
+
+afa 1.32.0 (this site's edition) is live. The Vercel standby runs this
+repo's HEAD as of 2026-11-14; NOT on GitHub, Dokploy untouched.
+
 ## PORT (2026-11-13): infotainment's dashboard up to b8564a7, via economy e880585
 
 Sessions 44+ of this repo live in `git log`, not here (this log was frozen at
