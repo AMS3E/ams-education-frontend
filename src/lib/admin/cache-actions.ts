@@ -21,6 +21,7 @@
 
 import { redirect } from "next/navigation";
 import { adminFetch, AdminAuthError } from "./client";
+import { getT } from "@/lib/i18n/server";
 
 export interface LegacyPurgePage {
   url: string;
@@ -64,9 +65,9 @@ export async function purgeLegacyCacheAction(postId: number): Promise<LegacyPurg
     const body = res.data;
     if (body?.status === "OK") return { ok: true, pages: body.data?.pages ?? [] };
     if (body?.status === "SKIPPED") return { ok: true, skipped: true, pages: [] };
-    return { ok: false, error: body?.message ?? "WordPress couldn't refresh its cache.", pages: [] };
+    return { ok: false, error: body?.message ?? (await getT())("core.cache.wpFailed"), pages: [] };
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");
-    return { ok: false, error: "Couldn't reach WordPress to refresh its cache.", pages: [] };
+    return { ok: false, error: (await getT())("core.cache.unreachable"), pages: [] };
   }
 }

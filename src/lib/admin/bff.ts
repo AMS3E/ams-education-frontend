@@ -6,20 +6,23 @@
 
 import { NextResponse } from "next/server";
 import { AdminAuthError, AdminApiError } from "./client";
+import { getT } from "@/lib/i18n/server";
 
 /** 401 body. The client fetcher treats this status as "session gone" and
  *  sends the browser to /login. */
-export function bffAuthRequired(): NextResponse {
-  return NextResponse.json({ error: "Your session has expired. Please sign in again." }, { status: 401 });
+export async function bffAuthRequired(): Promise<NextResponse> {
+  const t = await getT();
+  return NextResponse.json({ error: t("core.bff.expired") }, { status: 401 });
 }
 
 /** Map a thrown read error to a JSON response. AdminAuthError means WordPress
  *  rejected the token mid-session → same 401 contract as a missing session. */
-export function bffError(e: unknown, resource: string): NextResponse {
+export async function bffError(e: unknown, resource: string): Promise<NextResponse> {
   if (e instanceof AdminAuthError) return bffAuthRequired();
   console.warn(`[api/admin/${resource}] ${e instanceof Error ? e.message : String(e)}`);
+  const t = await getT();
   return NextResponse.json(
-    { error: `Couldn't load ${resource} from WordPress.` },
+    { error: t("core.bff.loadFailed", { resource }) },
     { status: e instanceof AdminApiError ? 502 : 500 },
   );
 }

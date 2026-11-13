@@ -31,12 +31,17 @@ const prose = css({
   // ~a third of recent posts carry a `wp-block-gallery` — the most common rich
   // block on the site. Without these rules the flex row never forms and the
   // blanket `img { width: 100% }` above stacks every photo full-bleed.
-  // Mirrors core's layout: a wrapping flex row with a 16px gutter, three to a
-  // row by default (`columns-default`), overridden by an explicit columns-N.
+  // Mirrors core's layout: a wrapping flex row with the live site's 0.5em
+  // gutter (WordPress's per-block gallery gap = the theme's block gap,
+  // measured 2026-11-11; it was 16px here), two to a row on a phone and three
+  // by default from 600px (`columns-default`), overridden by an explicit
+  // columns-N. Up to 2026-11-11 only columns 1, 2 and 4 had rules, so a
+  // 5-to-8-column gallery fell back to three a row. Each width is WordPress's
+  // own sum: (100% - gap x (N - 1)) / N.
   "& .wp-block-gallery": {
     display: "flex",
     flexWrap: "wrap",
-    gap: "16px",
+    gap: "0.5em",
   },
   "& .wp-block-gallery figure.wp-block-image": {
     // The gallery's own gutter replaces the standalone figure margins.
@@ -45,12 +50,18 @@ const prose = css({
     flexDirection: "column",
     flexGrow: 1,
     justifyContent: "center",
-    width: { base: "calc(50% - 8px)", md: "calc(33.33% - 10.67px)" },
+    width: "calc(50% - 0.25em)",
+    "@media (min-width: 600px)": { width: "calc((100% - 1em) / 3)" },
   },
   "& .wp-block-gallery.columns-1 figure.wp-block-image": { width: "100%" },
-  "& .wp-block-gallery.columns-2 figure.wp-block-image": { width: "calc(50% - 8px)" },
-  "& .wp-block-gallery.columns-4 figure.wp-block-image": {
-    width: { base: "calc(50% - 8px)", md: "calc(25% - 12px)" },
+  "& .wp-block-gallery.columns-2 figure.wp-block-image": { width: "calc(50% - 0.25em)" },
+  "@media (min-width: 600px)": {
+    "& .wp-block-gallery.columns-3 figure.wp-block-image": { width: "calc((100% - 1em) / 3)" },
+    "& .wp-block-gallery.columns-4 figure.wp-block-image": { width: "calc((100% - 1.5em) / 4)" },
+    "& .wp-block-gallery.columns-5 figure.wp-block-image": { width: "calc((100% - 2em) / 5)" },
+    "& .wp-block-gallery.columns-6 figure.wp-block-image": { width: "calc((100% - 2.5em) / 6)" },
+    "& .wp-block-gallery.columns-7 figure.wp-block-image": { width: "calc((100% - 3em) / 7)" },
+    "& .wp-block-gallery.columns-8 figure.wp-block-image": { width: "calc((100% - 3.5em) / 8)" },
   },
   // `is-cropped`: every row's photos share a height, cover-cropped.
   "& .wp-block-gallery.is-cropped figure.wp-block-image img": {
@@ -58,6 +69,15 @@ const prose = css({
     objectFit: "cover",
     flex: 1,
   },
+
+  // ── Text alignment ─────────────────────────────────────────────────────────
+  // Gutenberg's "Align text" serializes as these classes; the CSS for them is
+  // core's common.css, which the public site doesn't load. Without these rules
+  // an aligned paragraph reads left-aligned out here — including ones authored
+  // in wp-admin long before our editor offered the control.
+  "& .has-text-align-left": { textAlign: "left" },
+  "& .has-text-align-center": { textAlign: "center" },
+  "& .has-text-align-right": { textAlign: "right" },
 
   // ── Embeds (TikTok, Facebook, …) ───────────────────────────────────────────
   "& .wp-block-embed": { marginTop: "24px", marginBottom: "24px" },

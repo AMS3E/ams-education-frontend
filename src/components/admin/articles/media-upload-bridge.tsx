@@ -4,6 +4,8 @@ import { useState } from "react";
 import { addFilter } from "@wordpress/hooks";
 import MediaPicker, { type MediaKind, type PickedMedia } from "../MediaPicker";
 import { uploadImageFile } from "../upload-client";
+import { useT } from "../i18n";
+import type { MessageKey } from "@/lib/i18n";
 
 // THE TWO HALVES that connect WordPress's blocks to OUR media library. Both are
 // required; either one alone changes nothing, which is why the Image block only
@@ -68,9 +70,10 @@ interface MediaUploadProps {
   allowedTypes?: string[];
 }
 
-const PICKER_TITLE: Record<MediaKind, string> = { image: "Choose image", video: "Choose video", audio: "Choose audio" };
+const PICKER_TITLE: Record<MediaKind, MessageKey> = { image: "articles.gb.chooseImage", video: "articles.gb.chooseVideo", audio: "articles.gb.chooseAudio" };
 
 function AmsMediaUpload({ render, onSelect, multiple, title, allowedTypes }: MediaUploadProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
 
   // What the block can USE is what the picker may offer. Before this was
@@ -86,7 +89,7 @@ function AmsMediaUpload({ render, onSelect, multiple, title, allowedTypes }: Med
       {render({ open: () => setOpen(true) })}
       {open ? (
         <MediaPicker
-          title={title ?? (multiple ? "Add images" : kinds.length === 1 ? PICKER_TITLE[kinds[0]] : "Choose media")}
+          title={title ?? t(multiple ? "articles.gb.addImages" : kinds.length === 1 ? PICKER_TITLE[kinds[0]] : "articles.gb.chooseMedia")}
           multiple={multiple}
           kinds={resolved}
           onClose={() => setOpen(false)}
@@ -117,12 +120,16 @@ export async function amsMediaUpload({
   filesList,
   onFileChange,
   onError,
+  uploadFailed = (name) => `Couldn't upload ${name}.`,
 }: {
   filesList: ArrayLike<File>;
   onFileChange?: (media: WpMediaShape[]) => void;
   onError?: (e: { message: string }) => void;
   allowedTypes?: string[];
   multiple?: boolean;
+  /** "Couldn't upload {name}." in the reader's language — GutenbergEditor
+   *  passes it in, as this plain function has no access to the provider. */
+  uploadFailed?: (name: string) => string;
 }): Promise<void> {
   const files = Array.from(filesList ?? []);
   const done: WpMediaShape[] = [];
@@ -130,7 +137,7 @@ export async function amsMediaUpload({
   for (const file of files) {
     const res = await uploadImageFile(file); // never throws
     if (!res.ok || !res.id) {
-      onError?.({ message: res.error ?? `Couldn't upload ${file.name}.` });
+      onError?.({ message: res.error ?? uploadFailed(file.name) });
       continue;
     }
     done.push({

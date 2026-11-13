@@ -18,6 +18,11 @@ export default defineConfig({
     extend: {
       dark: '[data-theme="dark"] &',
       light: '[data-theme="light"] &',
+      // ADMIN: hover styles only where hovering is real. Touch devices fire
+      // :hover on tap and leave it stuck. Taken from the AMS Facebook Tool,
+      // which overrides `hover` itself; here it is a NEW name so the public
+      // site's `_hover` is untouched. Use `_pointerHover` in admin code.
+      pointerHover: ["@media (hover: hover) and (pointer: fine)", "&:is(:hover, [data-hover])"],
     },
   },
 
@@ -31,18 +36,61 @@ export default defineConfig({
           "0%": { backgroundPosition: "100% 0" },
           "100%": { backgroundPosition: "0% 0" },
         },
+        // The sign-in credit's department modal: backdrop fades, the panel
+        // settles in from slightly below, and each tier of the org chart rises
+        // into place on a stagger (DepartmentCredit.tsx). All three are gated
+        // behind `_motionReduce` at the call sites.
         adminFadeIn: { from: { opacity: 0 }, to: { opacity: 1 } },
         adminZoomIn: {
           from: { opacity: 0, transform: "scale(0.96) translateY(10px)" },
+          to: { opacity: 1, transform: "none" },
+        },
+        // Menus and popovers open with a short scale-and-fade (FB popIn).
+        adminPopIn: {
+          from: { opacity: 0, transform: "scale(0.96)" },
           to: { opacity: 1, transform: "none" },
         },
         adminRise: {
           from: { opacity: 0, transform: "translateY(16px)" },
           to: { opacity: 1, transform: "none" },
         },
+        // A new admin page's content settles in under its header (AdminShell
+        // `page`, 2026-11-10): a short fade with a slight rise.
+        adminPageIn: {
+          from: { opacity: 0, transform: "translateY(6px)" },
+          to: { opacity: 1, transform: "none" },
+        },
+        // The dashboard date's time-of-day icon (TimeOfDayIcon.tsx,
+        // 2026-11-11): the sun's rays turn very slowly, the moon's two stars
+        // twinkle. Both behind `_motionSafe` at the call site. adminSpin also
+        // drives ui.tsx `Spinner` and the busy icons.
+        adminSpin: { to: { transform: "rotate(360deg)" } },
+        adminTwinkle: { "50%": { opacity: 0.2 } },
+        // The edit drawer slides in from the right edge (Drawer.tsx).
+        adminSlideIn: {
+          from: { opacity: 0, transform: "translateX(32px)" },
+          to: { opacity: 1, transform: "none" },
+        },
       },
 
       tokens: {
+        // ADMIN motion (2026-11-05), the AMS Facebook Tool's values. They are
+        // TOKENS, not just constants in tokens.ts, because Panda reads styles at
+        // build time: a css() value pieced together from an imported constant
+        // (`${motion.out}`) is silently dropped. Write them in css() as
+        // "token(durations.adminFast)" / "token(easings.adminOut)".
+        easings: {
+          adminOut: { value: "cubic-bezier(0.23, 1, 0.32, 1)" },
+          // iOS-like sheet curve (from Ionic): most of the travel up front.
+          adminDrawer: { value: "cubic-bezier(0.32, 0.72, 0, 1)" },
+        },
+        durations: {
+          adminPress: { value: "140ms" },
+          adminFast: { value: "150ms" },
+          adminBase: { value: "200ms" },
+          adminPanel: { value: "380ms" },
+          adminPanelExit: { value: "260ms" },
+        },
         colors: {
           // Fixed brand colors used across the site.
           brand: {
@@ -59,17 +107,51 @@ export default defineConfig({
         // near-black canvas a 5%-black shadow is invisible, so depth there comes
         // from a deeper, wider shadow plus the lighter surface step.
         shadows: {
+          // Admin elevation — the AMS Facebook Tool's shadows, verbatim. In
+          // dark a shadow cannot show on near-black, so depth there is a faint
+          // light ring instead.
+          //
+          // `adminSm` / `adminMd` are the OLD names (25 call sites read them
+          // through ac.shadowSm / ac.shadowMd) and now carry FB `card` / `pop`.
           adminSm: {
             value: {
-              base: "0 1px 2px rgba(15,23,42,0.04), 0 1px 3px rgba(15,23,42,0.06)",
-              _dark: "0 1px 2px rgba(0,0,0,0.40)",
+              base: "0 2px 4px rgba(0,0,0,0.03), 0 1px 2px rgba(0,0,0,0.05), 0 0 1px rgba(0,0,0,0.06)",
+              _dark: "0 0 0 1px rgba(255,255,255,0.04)",
             },
           },
           adminMd: {
             value: {
-              base: "0 8px 24px rgba(15,23,42,0.08), 0 2px 6px rgba(15,23,42,0.05)",
-              _dark: "0 12px 28px rgba(0,0,0,0.55), 0 2px 8px rgba(0,0,0,0.40)",
+              base: "0 0 0 1px rgba(0,0,0,0.05), 0 12px 32px rgba(0,0,0,0.12)",
+              _dark: "0 0 0 1px rgba(255,255,255,0.08), 0 12px 32px rgba(0,0,0,0.5)",
             },
+          },
+          adminCardHover: {
+            value: {
+              base: "0 8px 20px rgba(0,0,0,0.06), 0 2px 4px rgba(0,0,0,0.04), 0 0 1px rgba(0,0,0,0.06)",
+              _dark: "0 0 0 1px rgba(255,255,255,0.08)",
+            },
+          },
+          adminThumb: {
+            value: {
+              base: "0 1px 3px rgba(0,0,0,0.08), 0 0 1px rgba(0,0,0,0.1)",
+              _dark: "0 0 0 rgba(0,0,0,0)",
+            },
+          },
+          // White fields float on a white card, so they carry a faint ring.
+          adminField: {
+            value: {
+              base: "0 0 0 1px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)",
+              _dark: "0 0 0 1px rgba(255,255,255,0.08)",
+            },
+          },
+          // The gradient tile's glow (FB featureTile). A BOX-SHADOW since
+          // 2026-11-10: it was a `filter: drop-shadow(...)`, and a filtered
+          // element is painted as a flat bitmap, which lost the anti-aliasing
+          // on the tile's rounded corners (the owner saw a jagged edge). The
+          // negative spread keeps the glow tucked under the tile, as the
+          // drop-shadow looked.
+          adminTile: {
+            value: { base: "0 8px 14px -4px rgba(88,23,77,0.34)", _dark: "none" },
           },
         },
         colors: {
@@ -116,124 +198,142 @@ export default defineConfig({
           },
 
           /* ================================================================
-           * ADMIN — the dashboard tool's palette.
+           * ADMIN — the dashboard tool's palette (2026-11-05 restyle).
            * ----------------------------------------------------------------
-           * Kept in Panda semantic tokens (rather than the plain literal map
-           * `ac` used to be) for ONE reason: dark mode. `ac` is consumed
+           * The values come from the AMS Facebook Tool
+           * (ams-ai/ams-facebook-tool/panda.config.ts), which the owner picked
+           * as the look for this admin: a light gray ground, white cards that
+           * float on it by shadow alone, one blue for actions. Where that tool
+           * has a token, the value here is ITS value — see
+           * docs/admin-design-system.md §2 for the mapping table.
+           *
+           * The NAMES stay the old `admin.*` ones on purpose: ~750 call sites
+           * read them through `ac.*` (src/components/admin/tokens.ts), so
+           * changing values here restyles every screen at once.
+           *
+           * Kept in Panda semantic tokens for dark mode: `ac` is consumed
            * through inline `style` in dozens of places, and an inline literal
-           * hex cannot respond to a theme. As CSS variables those same call
-           * sites keep working untouched and simply resolve per theme — see
-           * src/components/admin/tokens.ts.
-           *
-           * The dark column is SELECTED, not an inversion: its own steps
-           * against the dark surface.
-           *
-           * MEASURED, not eyeballed (2026-08-05):
-           *  - The four categorical hues pass the dataviz validator on ALL
-           *    pairs in both modes — lightness band, chroma floor, CVD
-           *    separation, normal-vision floor and contrast vs surface.
-           *    Four is the ceiling: six failed all-pairs CVD, and past four
-           *    the rule is to facet or fold into "Other", never add a hue.
-           *  - Every text and status role clears WCAG AA (4.5:1) against
-           *    surface, canvas AND sunken; `faint` and the focus ring clear
-           *    3:1. Hairlines are deliberately below that — a row separator
-           *    carries no information a control's border would.
+           * hex cannot respond to a theme. A CSS variable can.
            * ================================================================ */
           admin: {
-            // Surfaces. NEUTRAL — no hue cast in either direction (saturation
-            // ~0.06, which is as close to grey as 8-bit hex gets).
-            //
-            // This palette has now been cool slate, then warm cream, and landed
-            // here. Both of the first two were wrong for the same underlying
-            // reason: a tinted neutral takes a position relative to the logo, and
-            // the AMS mark spans violet → crimson → gold, so ANY cast either
-            // fights part of it (cool slate against the warm end) or muddies
-            // against it (cream reading as beige). A true neutral takes no
-            // position at all, which is exactly what you want under a
-            // multi-hue mark — the logo supplies the colour, the shell supplies
-            // the quiet. Do not re-tint these.
-            canvas: { value: { base: "#F7F7F8", _dark: "#0C0C0E" } },
-            surface: { value: { base: "#FFFFFF", _dark: "#151518" } },
-            surfaceHover: { value: { base: "#F3F3F5", _dark: "#1E1E22" } },
-            surfaceSunken: { value: { base: "#EEEEF0", _dark: "#09090B" } },
-            rowLine: { value: { base: "#EEEEF0", _dark: "#252528" } },
-            border: { value: { base: "#E3E3E6", _dark: "#2C2C30" } },
-            borderStrong: { value: { base: "#C7C7CC", _dark: "#46464C" } },
+            // Ground and cards. In dark the ground is near-black and the card
+            // a step lighter, so cards still float without borders.
+            canvas: { value: { base: "#f4f4f5", _dark: "#0b0b0c" } }, // FB ground
+            surface: { value: { base: "#ffffff", _dark: "#18181b" } }, // FB surface
+            // See-through gray fills (FB fill / fillHover): the same control
+            // reads right on the gray ground AND on a white card.
+            fill: { value: { base: "rgba(24,24,27,0.06)", _dark: "rgba(255,255,255,0.08)" } },
+            fillHover: { value: { base: "rgba(24,24,27,0.1)", _dark: "rgba(255,255,255,0.13)" } },
+            surfaceHover: { value: { base: "rgba(24,24,27,0.06)", _dark: "rgba(255,255,255,0.08)" } }, // = fill
+            // Recessed: input fills, table bands. Solid (not see-through) so a
+            // field never shows what scrolls under it. FB surface2 / ground.
+            surfaceSunken: { value: { base: "#f4f4f5", _dark: "#0b0b0c" } },
+            surface3: { value: { base: "#e4e4e7", _dark: "#34343a" } }, // FB surface3: bar tracks
+            // The selected pill in a switch: white on gray, a raised gray in dark.
+            thumb: { value: { base: "#ffffff", _dark: "#3a3a40" } },
+            rowLine: { value: { base: "#ececee", _dark: "#27272a" } }, // FB line
+            border: { value: { base: "#e4e4e7", _dark: "#3f3f46" } }, // FB lineStrong
+            // Not in the FB tool: one step darker on the same zinc ramp, for
+            // hovered field edges and the empty checkbox ring.
+            borderStrong: { value: { base: "#d4d4d8", _dark: "#52525b" } },
 
-            // Ink — neutral greys, measured against ALL FOUR surfaces above, not
-            // just one. `faint` is decorative/placeholder, but it also carries
-            // chart axis labels, so it clears 3:1; #888892 rather than a lighter
-            // step because anything lighter drops to 2.91 on `surfaceSunken`.
-            text: { value: { base: "#18181B", _dark: "#F4F4F5" } },
-            sub: { value: { base: "#52525B", _dark: "#C0C0C6" } },
-            muted: { value: { base: "#6B6B75", _dark: "#96969E" } },
-            faint: { value: { base: "#888892", _dark: "#75757D" } },
+            // Ink (FB ink / ink2 / ink3). `faint` has no FB twin and keeps its
+            // measured value: it carries chart axis labels, so it must clear 3:1.
+            //
+            // DARKER GREYS (owner's pick "C", 2026-11-12, "the text is hard to
+            // read"): sub/muted/faint moved one step toward `text`. On white:
+            // sub 10:1, muted 6.6:1, faint 5.1:1 (were 7.7 / 4.8 / 3.5). In
+            // dark the same idea, lifted. Placeholders take `faint` so they
+            // never read like typed text.
+            text: { value: { base: "#18181b", _dark: "#fafafa" } },
+            sub: { value: { base: "#3f3f46", _dark: "#c4c4cb" } },
+            muted: { value: { base: "#5c5c66", _dark: "#a9a9b1" } },
+            faint: { value: { base: "#6e6e78", _dark: "#92929a" } },
 
-            // TEAL — one accent again, for fills, selection AND clickable text.
-            //
-            // The history is worth keeping, because each step was a real answer
-            // to a real problem and the next one only makes sense against it:
-            // AMS red (collided with `danger`), then Strapi violet, then a split
-            // of neutral fills with violet ink. The split existed because a
-            // NEUTRAL accent renders link text at 1.00:1 against body text —
-            // pixel-identical, undiscoverable, a WCAG 1.4.1 failure. A coloured
-            // accent does not have that problem, so the split is unnecessary
-            // here and the palette collapses back to one hue.
-            //
-            // Teal, specifically, because it is the complement of a mark that
-            // runs violet → crimson → gold. It is the one strong hue that cannot
-            // be mistaken for brand chrome, and it stays clear of `warn` (amber)
-            // and `danger` (red), so an action never reads as a warning.
-            //
-            // `accentText` is a DEEPER step than the fill: #0E7C7B as text drops
-            // to 4.35 on `surfaceSunken`, which misses AA. The fill does not care
-            // — it is measured against the white on top of it, not the page.
-            accent: { value: { base: "#0E7C7B", _dark: "#17A8A4" } },
-            accentHover: { value: { base: "#0A6160", _dark: "#22C3BE" } },
-            // Theme-aware: white on the light fill, near-black on the brighter
-            // dark fill. Never hardcode white in its place.
-            accentFg: { value: { base: "#FFFFFF", _dark: "#0B0A0C" } },
-            accentText: { value: { base: "#0B6664", _dark: "#5EEAD4" } },
-            accentTint: { value: { base: "rgba(14,124,123,0.08)", _dark: "rgba(23,168,164,0.16)" } },
+            // TEAL (owner, 2026-11-10, after trying the FB tool's blue, the
+            // logo's berry, which read as red = "error", and the logo's plum
+            // #7A2E73 for an hour). Friendly and positive; red's opposite on
+            // the colour wheel, so it sits beside the warm logo without
+            // clashing. Light: the fill doubles as the text step (white on it
+            // 5.5:1; as text on white 5.5:1, on its tint 4.8:1). Dark: a fill
+            // one step deeper than the chart's teal so white still reads
+            // (5.1:1), a bright aqua text step for links (12:1 on near-black).
+            // `danger` stays red, so destructive actions stand apart.
+            accent: { value: { base: "#0F766E", _dark: "#0E7C74" } },
+            accentHover: { value: { base: "#0B5F58", _dark: "#0F8A80" } },
+            accentFg: { value: { base: "#ffffff", _dark: "#ffffff" } },
+            accentText: { value: { base: "#0F766E", _dark: "#5EEAD4" } },
+            accentTint: { value: { base: "#e6f4f2", _dark: "#0f2e2b" } }, // FB accentSoft
 
-            // Status. Colour INFORMS; it is never the only channel — every use
-            // ships with a label, and usually an icon.
-            good: { value: { base: "#15803D", _dark: "#4ADE80" } },
-            goodTint: { value: { base: "rgba(21,128,61,0.09)", _dark: "rgba(74,222,128,0.14)" } },
-            warn: { value: { base: "#B45309", _dark: "#FBBF24" } },
-            warnTint: { value: { base: "rgba(180,83,9,0.10)", _dark: "rgba(251,191,36,0.14)" } },
-            danger: { value: { base: "#B42318", _dark: "#FF7B72" } },
-            dangerTint: { value: { base: "rgba(180,35,24,0.08)", _dark: "rgba(255,123,114,0.13)" } },
-            // Destructive BUTTON fill, which needs white on it at 4.5:1 — the
-            // dark `danger` above is a text step and is far too light for that.
-            dangerFill: { value: { base: "#B42318", _dark: "#C4362E" } },
-            neutralTint: { value: { base: "rgba(107,107,117,0.08)", _dark: "rgba(192,192,198,0.12)" } },
+            // Status (FB allow / review / hide). Colour informs; it is never
+            // the only channel — every use ships with a label.
+            good: { value: { base: "#15803d", _dark: "#4ade80" } },
+            goodTint: { value: { base: "#e3f6e8", _dark: "#10291a" } },
+            warn: { value: { base: "#a15c00", _dark: "#f5b84f" } },
+            warnTint: { value: { base: "#fef3dc", _dark: "#2f2310" } },
+            // FB hide is #e5484d; as TEXT that is ~3.9:1, so text takes the
+            // deeper #d0343a the Articles canvas uses for "Trash".
+            danger: { value: { base: "#d0343a", _dark: "#ff7b7f" } },
+            dangerTint: { value: { base: "#fdeaea", _dark: "#3a1718" } },
+            // Destructive BUTTON fill with white on it. The dark `danger` above
+            // is a text step and far too light to carry white.
+            dangerFill: { value: { base: "#d0343a", _dark: "#c4362e" } },
+            neutralTint: { value: { base: "rgba(24,24,27,0.06)", _dark: "rgba(255,255,255,0.08)" } }, // = fill
 
-            // Data. Slot 1 deliberately sits in the SAME teal family as the
-            // accent — one cool hue for the whole tool rather than an accent and
-            // an unrelated chart colour arguing with each other. It is a step
-            // deeper and less green than the old #0D9488: on cool slate that
-            // read as a minty wash, which is most of why the charts felt
-            // generic. The hue was never really the problem — a cool mint on a
-            // cool grey ground was.
-            //
-            // Warm hues were considered for this and rejected: amber already
-            // means `warn` and red already means `danger`, so a chart drawn in
-            // the brand's own orange stops being readable as data.
-            data: { value: { base: "#0E7C7B", _dark: "#2FB8B2" } },
-            dataSoft: { value: { base: "rgba(14,124,123,0.12)", _dark: "rgba(47,184,178,0.18)" } },
-            cat2: { value: { base: "#2563EB", _dark: "#2563EB" } },
+            // Data (2026-11-10): ONE TEAL for the whole chart, the accent's
+            // family. Views = the teal line with a soft wash; articles = teal
+            // bars (owner, 2026-11-10: after a soft blue that sat too close
+            // to the teal). The two never share a plot, the legend tells them
+            // apart by SHAPE (a dot for views, a square for articles), each
+            // row is labelled, and the tooltip names both, so colour is not
+            // what identifies them. barHover = the hovered day's bar.
+            data: { value: { base: "#0D9488", _dark: "#2DD4BF" } },
+            dataSoft: { value: { base: "rgba(13,148,136,0.10)", _dark: "rgba(45,212,191,0.13)" } },
+            bar: { value: { base: "#0D9488", _dark: "#2DD4BF" } },
+            barHover: { value: { base: "#0B7468", _dark: "#6FE3D2" } },
+            // The soft teal the articles band fades into, under the bars (the
+            // band starts in `dataSoft` at the views baseline).
+            barSoft: { value: { base: "rgba(13,148,136,0.16)", _dark: "rgba(45,212,191,0.18)" } },
+            // Unused today; kept as the next categorical slots. cat2 left blue
+            // when blue became slot 1 — FB teal now.
+            cat2: { value: { base: "#0d9488", _dark: "#2dd4bf" } },
             cat3: { value: { base: "#D97706", _dark: "#D97706" } },
             cat4: { value: { base: "#A21CAF", _dark: "#AE2ABE" } },
 
-            // Tracks `accentText`, so focus is unmistakably the interaction
-            // colour. Clears the 3:1 WCAG 1.4.11 asks of a non-text indicator
-            // against surface, canvas and sunken in both themes.
-            focus: { value: { base: "#0B6664", _dark: "#5EEAD4" } },
-            overlay: { value: { base: "rgba(24,24,27,0.45)", _dark: "rgba(0,0,0,0.62)" } },
-            skeletonBase: { value: { base: "#EEEEF0", _dark: "#1E1E22" } },
-            skeletonSheen: { value: { base: "#F7F7F8", _dark: "#28282D" } },
+            // The sidebar / sign-in logo's AMS letters (brand.tsx BrandMark):
+            // the logo's red -> plum, lifted in dark so they read on near-black.
+            markFrom: { value: { base: "#1689D1", _dark: "#4FC3F7" } },
+            markTo: { value: { base: "#1A36AE", _dark: "#8C9BF5" } },
+
+            // Dark in both themes (FB toast): chart endpoint labels, toasts.
+            toast: { value: { base: "#18181b", _dark: "#2a2a2e" } },
+            toastInk: { value: { base: "#ffffff", _dark: "#fafafa" } },
+
+            // Focus rings wear the accent (FB's rule), in its text step.
+            focus: { value: { base: "#0F766E", _dark: "#5EEAD4" } },
+            overlay: { value: { base: "rgba(9,9,11,0.32)", _dark: "rgba(0,0,0,0.6)" } }, // FB dialog backdrop
+            skeletonBase: { value: { base: "#ececee", _dark: "#27272a" } },
+            skeletonSheen: { value: { base: "#f4f4f5", _dark: "#232327" } },
           },
+        },
+      },
+    },
+  },
+
+  utilities: {
+    extend: {
+      // ADMIN TEXT SIZE (owner, 2026-11-12): every px font size is written as
+      // `calc(Npx * var(--admin-text, 1))`, so ONE variable sizes all text.
+      // src/app/admin/admin-text.css sets it to 1.125 while the admin is on
+      // screen. Nothing else sets it, so everywhere else (the public site
+      // included) it falls back to 1 and sizes are exactly as written. Only plain px values: em/rem/%
+      // are already relative and would compound.
+      fontSize: {
+        transform(value: string) {
+          if (/^\d+(\.\d+)?px$/.test(String(value))) {
+            return { fontSize: `calc(${value} * var(--admin-text, 1))` };
+          }
+          return { fontSize: value };
         },
       },
     },

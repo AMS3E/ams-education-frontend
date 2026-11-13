@@ -925,6 +925,50 @@ t_same( 3, ams_fast_span_days( '2026-08-01', '2026-08-03' ), 'span_days: inclusi
 t_same( 90, ams_fast_span_days( '2026-05-19', '2026-08-16' ), 'span_days: the clamped maximum window is 90 days' );
 t_same( 31, ams_fast_span_days( '2026-07-01', '2026-07-31' ), 'span_days: a whole month' );
 
+// 1.12.0: the chart resources lift the cap; everyone else keeps 90.
+t_same( array( '2025-01-01', '2026-08-16' ), ams_fast_custom_range( '2025-01-01', '2026-08-16', $t_now, AMS_FAST_MAX_SPAN ), 'custom_range: a long window passes through with the chart cap' );
+t_same( array( '2021-06-01', '2026-08-16' ), ams_fast_custom_range( '2021-06-01', '2026-09-30', $t_now, AMS_FAST_MAX_SPAN ), 'custom_range: long window, `to` still capped at today' );
+t_same( array( '2026-08-07', '2026-08-16' ), ams_fast_custom_range( '2026-01-01', '2026-08-16', $t_now, 10 ), 'custom_range: an explicit cap moves `from` the same way' );
+
+t_group( '11b. daily-views book (1.12.0)' );
+
+t_same( '2026-03-01', ams_fast_ymd_add( '2026-02-28', 1 ), 'ymd_add: across a month end' );
+t_same( '2024-02-29', ams_fast_ymd_add( '2024-03-01', -1 ), 'ymd_add: back into a leap day' );
+t_same( '2025-12-31', ams_fast_ymd_add( '2026-01-01', -1 ), 'ymd_add: back across a year' );
+t_same( '2026-08-16', ams_fast_ymd_add( '2026-08-16', 0 ), 'ymd_add: zero is the same day' );
+
+t_same( 'day', ams_fast_chart_unit( 90 ), 'chart_unit: 90 days are days' );
+t_same( 'day', ams_fast_chart_unit( 92 ), 'chart_unit: 92 days (three long months) are still days' );
+t_same( 'week', ams_fast_chart_unit( 93 ), 'chart_unit: past 92 days, weeks' );
+t_same( 'week', ams_fast_chart_unit( 366 ), 'chart_unit: a leap year is weeks' );
+t_same( 'month', ams_fast_chart_unit( 367 ), 'chart_unit: past a year, months' );
+
+// Empty book: settle the last two days, then all history newest first.
+t_same(
+	array( array( '2026-08-14', '2026-08-15' ), array( '2026-08-04', '2026-08-13' ), array( '2026-07-25', '2026-08-03' ), array( '2026-07-20', '2026-07-24' ) ),
+	ams_fast_book_plan( '2026-07-20', '2026-08-15', null, null, false, 10 ),
+	'book_plan: empty book = settle pair (forced) + history newest first, in batches'
+);
+// Up to date, refreshed within the hour: nothing to do.
+t_same( array(), ams_fast_book_plan( '2026-07-20', '2026-08-15', '2026-07-20', '2026-08-15', false, 10 ), 'book_plan: complete and fresh = nothing' );
+// Up to date but the hour has passed: re-do only the last two days.
+t_same( array( array( '2026-08-14', '2026-08-15' ) ), ams_fast_book_plan( '2026-07-20', '2026-08-15', '2026-07-20', '2026-08-15', true, 10 ), 'book_plan: refresh re-does just the settle pair' );
+// Nobody opened the dashboard for a week: the gap, newest first.
+t_same(
+	array( array( '2026-08-14', '2026-08-15' ), array( '2026-08-09', '2026-08-13' ) ),
+	ams_fast_book_plan( '2026-07-20', '2026-08-15', '2026-07-20', '2026-08-08', true, 10 ),
+	'book_plan: a gap after the newest row is filled after the settle pair'
+);
+// Half-way through the backfill: carry on below the oldest row.
+t_same(
+	array( array( '2026-07-21', '2026-07-30' ), array( '2026-07-20', '2026-07-20' ) ),
+	ams_fast_book_plan( '2026-07-20', '2026-08-15', '2026-07-31', '2026-08-15', false, 10 ),
+	'book_plan: history continues below the oldest row, down to the first view'
+);
+t_same( array(), ams_fast_book_plan( null, '2026-08-15', null, null, true ), 'book_plan: no views at all = nothing' );
+t_same( array(), ams_fast_book_plan( '2026-08-16', '2026-08-15', null, null, true ), 'book_plan: first view is today = nothing finished yet' );
+t_same( array( array( '2026-08-15', '2026-08-15' ) ), ams_fast_book_plan( '2026-08-15', '2026-08-15', null, null, true ), 'book_plan: first view was yesterday = one day' );
+
 t_same( '+07:00', ams_fast_tz_offset_name( 7 ), 'tz_offset_name: +7 (Asia/Phnom_Penh, this site)' );
 t_same( '+00:00', ams_fast_tz_offset_name( 0 ), 'tz_offset_name: zero is +00:00' );
 t_same( '-03:30', ams_fast_tz_offset_name( -3.5 ), 'tz_offset_name: a negative half-hour zone' );
@@ -993,6 +1037,48 @@ t_same( null, $prev, 'tail_sums: an empty series has no previous window' );
 $missing = array( array( 'd' => '2026-07-01' ), array( 'd' => '2026-07-02', 'posts' => 5 ) );
 list( $cur, ) = ams_fast_tail_sums( $missing, 2, 'posts' );
 t_same( 5, $cur, 'tail_sums: a row missing the field counts as zero rather than throwing' );
+
+/* ---- 1.9.0: the calendar week and the program roll-up ---- */
+
+$pp = new DateTimeZone( 'Asia/Phnom_Penh' );
+t_same( array( '2026-11-09', '2026-11-15' ), ams_fast_week_bounds( new DateTimeImmutable( '2026-11-10 13:53', $pp ) ), 'week_bounds: a Tuesday sits in Mon 9 - Sun 15 Nov' );
+t_same( array( '2026-11-09', '2026-11-15' ), ams_fast_week_bounds( new DateTimeImmutable( '2026-11-09 00:00', $pp ) ), 'week_bounds: Monday midnight starts its own week' );
+t_same( array( '2026-11-09', '2026-11-15' ), ams_fast_week_bounds( new DateTimeImmutable( '2026-11-15 23:59', $pp ) ), 'week_bounds: Sunday night still belongs to the week that began Monday' );
+t_same( array( '2026-12-28', '2027-01-03' ), ams_fast_week_bounds( new DateTimeImmutable( '2027-01-01 08:00', $pp ) ), 'week_bounds: a week crossing the new year' );
+t_same( array( '2026-02-23', '2026-03-01' ), ams_fast_week_bounds( new DateTimeImmutable( '2026-02-28 08:00', $pp ) ), 'week_bounds: a week crossing the end of February' );
+
+$roll_movies = array(
+	300 => array( 'title' => 'Green Box', 'showId' => 30 ),
+	100 => array( 'title' => 'Short Films', 'showId' => 10 ),
+	101 => array( 'title' => 'Short Films copy', 'showId' => 10 ),
+	200 => array( 'title' => 'No Show Movie', 'showId' => 0 ),
+);
+$roll_shows   = array( 10 => 'Short Films (show)', 30 => 'Green Box (show)', 40 => 'Orphan Show' );
+$roll_eps     = array( 1001 => 10, 1002 => 10, 3001 => 30, 4001 => 40, 9001 => 99 );
+$roll_views   = array(
+	array( 'id' => 100, 'type' => 'movie', 'views' => 5 ),
+	array( 'id' => 10, 'type' => 'tv_show', 'views' => 7 ),
+	array( 'id' => 1001, 'type' => 'episode', 'views' => 20 ),
+	array( 'id' => 1002, 'type' => 'episode', 'views' => 8 ),
+	array( 'id' => 3001, 'type' => 'episode', 'views' => 40 ),
+	array( 'id' => 4001, 'type' => 'episode', 'views' => 3 ),
+	array( 'id' => 9001, 'type' => 'episode', 'views' => 500 ),
+	array( 'id' => 5555, 'type' => 'episode', 'views' => 600 ),
+	array( 'id' => 777, 'type' => 'movie', 'views' => 900 ),
+	array( 'id' => 200, 'type' => 'movie', 'views' => 3 ),
+);
+$rolled = ams_fast_program_rollup( $roll_views, $roll_eps, $roll_movies, $roll_shows, 10 );
+t_same( array( 'Green Box', 'Short Films', 'No Show Movie', 'Orphan Show' ), array_column( $rolled, 'title' ), 'program_rollup: most viewed first, ties by title' );
+t_same( 40, $rolled[0]['views'], 'program_rollup: a program owns its show\'s episodes' );
+t_same( 40, $rolled[1]['views'], 'program_rollup: movie page + show page + every episode add up (5 + 7 + 20 + 8)' );
+t_same( 100, $rolled[1]['id'], 'program_rollup: two movies on one show — the older one owns it' );
+t_same( 10, $rolled[1]['showId'], 'program_rollup: the row carries the show id' );
+t_same( 0, $rolled[3]['id'], 'program_rollup: a show no movie points at ranks with id 0' );
+t_ok( ! in_array( 900, array_column( $rolled, 'views' ), true ), 'program_rollup: an unpublished/unknown movie is left out' );
+t_ok( ! in_array( 500, array_column( $rolled, 'views' ), true ), 'program_rollup: an episode of an unknown show is left out' );
+t_ok( ! in_array( 600, array_column( $rolled, 'views' ), true ), 'program_rollup: an episode with no show link is left out' );
+t_same( 2, count( ams_fast_program_rollup( $roll_views, $roll_eps, $roll_movies, $roll_shows, 2 ) ), 'program_rollup: honours the limit' );
+t_same( array(), ams_fast_program_rollup( array(), array(), $roll_movies, $roll_shows, 5 ), 'program_rollup: no views is an empty list, not an error' );
 
 /* ------------------------------------------------------------------------ */
 

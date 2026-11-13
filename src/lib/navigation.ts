@@ -105,9 +105,22 @@ export async function getProgramIcons(): Promise<ProgramIcon[]> {
       { menu: PROGRAM_ICON_MENU },
       { revalidate: 3600, tags: ["menu"] },
     );
-
-    return (env.data?.items ?? [])
-      .map((item) => toProgramIcon(item, CURATED_PROGRAMS))
+    const rows = env.data?.items ?? [];
+    // Items tied to a program (the dashboard's picker, or wp-admin's Movies
+    // box) carry NO url: WordPress stores none and works it out at draw time,
+    // which pub-menu cannot do. They are resolved by post id through the
+    // program registry instead. Imported only when such an item exists.
+    const tied = new Map<number, { slug: string; title: string }>();
+    const tiedIds = [...new Set(rows.filter(isProgramTied).map((r) => Number(r.object_id)))];
+    if (tiedIds.length) {
+      const { programByPostId } = await import("./programs");
+      for (const id of tiedIds) {
+        const ref = await programByPostId(id).catch(() => undefined);
+        if (ref) tied.set(id, { slug: ref.slug, title: ref.title });
+      }
+    }
+    return rows
+      .map((item) => toProgramIcon(item, CURATED_PROGRAMS, tied))
       .filter((icon): icon is ProgramIcon => icon !== null)
       .filter(isLive);
   } catch {
@@ -129,6 +142,11 @@ interface FastMenuItem {
   id: number;
   title: string;
   url: string;
+  order: number;
+  /** `custom` (typed address) or `post_type` (tied to a post by id). */
+  type?: string;
+  object?: string;
+  object_id?: number;
   meta?: Record<string, string>;
   images?: Record<string, FastMenuImage>;
 }
@@ -141,10 +159,27 @@ interface CuratedMenuProgram {
   wpHref: string;
 }
 
-function toProgramIcon(item: FastMenuItem, curated: CuratedMenuProgram[]): ProgramIcon | null {
+/** A row tied to a program post (movie, or the odd tv_show program). */
+function isProgramTied(item: FastMenuItem): boolean {
+  return item.type === "post_type" && (item.object === "movie" || item.object === "tv_show") && Number(item.object_id) > 0;
+}
+
+/** A menu row mapped onto the strip's shape, or null if it carries no icon.
+ *  A tied row whose program the registry doesn't route (unpublished,
+ *  trashed) is dropped too, as WordPress itself drops a tied item whose post
+ *  is gone. Its title may be EMPTY: WordPress blanks a tied item's stored
+ *  title when it equals the program's, so the program's own title stands in. */
+function toProgramIcon(
+  item: FastMenuItem,
+  curated: CuratedMenuProgram[],
+  tied: Map<number, { slug: string; title: string }>,
+): ProgramIcon | null {
   const image = menuImageUrl(item.images, item.meta?.["_menu_item_image_size"]);
   if (!image) return null;
-
+  if (isProgramTied(item)) {
+    const ref = tied.get(Number(item.object_id));
+    return ref ? { title: item.title || ref.title, image, slug: ref.slug, href: `/program/${ref.slug}` } : null;
+  }
   return {
     title: item.title,
     image,

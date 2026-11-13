@@ -41,7 +41,8 @@ export const OPENER_HEIGHT = "10px";
 export const MEDIA_SPACER_HEIGHT = "30px";
 /** Marks a spacer as one WE placed, so the sweep never eats an author's own. */
 export const MEDIA_SPACER_CLASS = "ams-media-spacer";
-/** HTML id (block anchor) on the spacer `withClosingSpacer` appends at save. */
+/** The HTML id (block anchor) on the spacer every SAVED article ends on —
+ *  `id="spacer-last"` once serialized. See withClosingSpacer. */
 export const CLOSING_SPACER_ANCHOR = "spacer-last";
 
 /** Owner's call (2026-08-24): image, video and gallery. Nothing else. */
@@ -69,6 +70,18 @@ const isOurSpacer = (b: Block) =>
 
 const makeMediaSpacer = () =>
   createBlock("core/spacer", { height: MEDIA_SPACER_HEIGHT, className: MEDIA_SPACER_CLASS });
+
+const isClosingSpacer = (b: Block) => isSpacer(b) && anchorOf(b) === CLOSING_SPACER_ANCHOR;
+
+/** The same block with its anchor set, or cleared when `anchor` is undefined.
+ *  A plain attribute spread rather than cloneBlock: this only ever runs on
+ *  the serialize-time copy (see withClosingSpacer) and must not mint new
+ *  clientIds or touch the editor's own block objects. */
+function withAnchor(b: Block, anchor: string | undefined): Block {
+  const attributes = { ...(b.attributes as Record<string, unknown>) };
+  delete attributes.anchor;
+  return { ...b, attributes: anchor === undefined ? attributes : { ...attributes, anchor } };
+}
 
 /** What a brand-new article starts as: the 10px opener and somewhere to type.
  *  The opener is an ordinary block — the author can delete it. */
@@ -209,41 +222,57 @@ export function applyMediaSpacers(next: Block[], previous: Block[]): Block[] {
 }
 
 /**
- * Every SAVED article ends on a 30px spacer, whatever block precedes it —
- * image, paragraph, link, heading. Applied only at serialize-time (see
- * `getHtml` in GutenbergEditor.tsx), never through `applyMediaSpacers`: doing
- * it on every onChange would fight that module's own "author can delete it"
- * contract, since the very next persistent edit would just add it straight
- * back. A no-op when the document is empty or already ends on a spacer —
- * this never stacks a second gap on top of one that's already there.
+ * Every SAVED article ends on a spacer carrying `id="spacer-last"`, whatever
+ * block precedes it — image, paragraph, heading, link — so the front end has
+ * one stable anchor that sits immediately after the article body (the
+ * education site's home-page chrome targets it; here it is the same
+ * convention, kept identical across the two dashboards).
  *
- * Carries `anchor: CLOSING_SPACER_ANCHOR` (id="spacer-last" once serialized)
- * so the front end can target this exact spacer — the theme's home page
- * chrome that runs immediately after the article body, for instance.
+ * Applied at SERIALIZE time only (`getHtml` in GutenbergEditor.tsx), never
+ * inside `applyMediaSpacers`: doing it on every onChange would fight that
+ * module's "the author can delete it" contract, since the next persistent
+ * edit would just put it straight back. The editor's own blocks are never
+ * touched — this returns a transformed copy for the write.
  *
- * Behaves like a page footer, not a one-time insert: an EXISTING
- * `spacer-last` is relocated to the true end rather than left where it sits.
- * That block is a real, persisted one (parsed back in on the next edit
- * session), so an author who writes more paragraphs after an earlier save
- * strands it mid-document — without this it would stay stuck there while a
- * second, duplicate-id spacer got appended below it.
+ * Two rules the education version leaves open, closed here on purpose:
+ *
+ *   - NEVER STACK, but never skip the id either. A document that already ends
+ *     on a spacer (the trailing 30px after a media run, or one the author
+ *     placed) does not get a second gap under it; that spacer takes the id.
+ *   - A STRANDED closer — an author who kept writing after an earlier save
+ *     leaves the anchored block mid-document — loses the id but KEEPS the gap
+ *     where the gap still does a job: bounding a media run, or being the
+ *     author's own spacer. One of ours that bounds nothing goes, by the same
+ *     test sweepOrphans applies during editing. Relocating the block itself
+ *     (what the education version does) would strip a media run of its
+ *     trailing spacer the moment a paragraph was written under it.
  */
 export function withClosingSpacer(blocks: Block[]): Block[] {
   if (blocks.length === 0) return blocks;
+  if (isClosingSpacer(blocks[blocks.length - 1])) return blocks;
 
-  const isClosingSpacer = (b: Block) => isSpacer(b) && anchorOf(b) === CLOSING_SPACER_ANCHOR;
-  const existing = blocks.find(isClosingSpacer);
-  const rest = existing ? blocks.filter((b) => b !== existing) : blocks;
-
-  if (existing) return [...rest, existing];
+  const rest: Block[] = [];
+  blocks.forEach((b, i) => {
+    if (!isClosingSpacer(b)) {
+      rest.push(b);
+      return;
+    }
+    const prev = blocks[i - 1];
+    const next = blocks[i + 1];
+    const boundsMedia = (prev !== undefined && isMedia(prev)) || (next !== undefined && isMedia(next));
+    if (boundsMedia || !isOurSpacer(b)) rest.push(withAnchor(b, undefined));
+  });
 
   const last = rest[rest.length - 1];
-  if (last !== undefined && isSpacer(last)) return blocks;
-
-  const closer = createBlock("core/spacer", {
-    height: MEDIA_SPACER_HEIGHT,
-    className: MEDIA_SPACER_CLASS,
-    anchor: CLOSING_SPACER_ANCHOR,
-  });
-  return [...rest, closer];
+  if (last !== undefined && isSpacer(last)) {
+    return [...rest.slice(0, -1), withAnchor(last, CLOSING_SPACER_ANCHOR)];
+  }
+  return [
+    ...rest,
+    createBlock("core/spacer", {
+      height: MEDIA_SPACER_HEIGHT,
+      className: MEDIA_SPACER_CLASS,
+      anchor: CLOSING_SPACER_ANCHOR,
+    }),
+  ];
 }

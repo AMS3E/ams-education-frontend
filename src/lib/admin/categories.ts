@@ -35,8 +35,17 @@ const PLACE_BEFORE: ReadonlyArray<readonly [string, string]> = [
   ["ព្រឹត្តិការណ៍", "បទយកការណ៍"],
 ];
 
+/** Owner-pinned "always last among its siblings" (2026-11-05): the catch-all
+ *  "uncategories" sorted FIRST only because its Latin name comes before Khmer
+ *  in WordPress's name order. Matched by SLUG, which a rename never changes. */
+const PLACE_LAST_SLUGS: ReadonlyArray<string> = ["uncategories"];
+
 function orderSiblings(list: RawCategory[]): RawCategory[] {
   const out = [...list];
+  for (const slug of PLACE_LAST_SLUGS) {
+    const i = out.findIndex((c) => c.slug === slug);
+    if (i >= 0) out.push(...out.splice(i, 1));
+  }
   const nameOf = (c: RawCategory) => decodeEntities(c.name).trim();
   for (const [mover, anchor] of PLACE_BEFORE) {
     const mi = out.findIndex((c) => nameOf(c) === mover);
@@ -65,7 +74,7 @@ function buildTree(data: RawCategory[]): CategoryNode[] {
 
   // Depth-first from the roots (parent 0), so a parent is always immediately
   // followed by its descendants; siblings keep the name order from the query,
-  // adjusted by the pinned pairs above.
+  // adjusted by the pinned pairs and the "always last" slugs above.
   const out: CategoryNode[] = [];
   const walk = (parent: number, depth: number) => {
     for (const c of orderSiblings(byParent.get(parent) ?? [])) {

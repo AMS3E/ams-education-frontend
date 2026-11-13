@@ -56,10 +56,17 @@ export interface MenuItem {
    *  image plugin filters it into a `<span>…</span><img …>` blob, so rendered
    *  text would show markup in an input. */
   label: string;
+  /** For a program-tied item this is WordPress's CURRENT address for the
+   *  program (computed at read time; nothing is stored on the item). */
   url: string;
   order: number;
   parent: number;
+  /** `custom` (a typed link) or `post_type` (tied to a post; see objectId). */
   type: string;
+  /** For `post_type` items: the post type (`movie` = a program) and its id.
+   *  Empty / 0 for typed links. */
+  object: string;
+  objectId: number;
   target: string;
   /** Icon URL, parsed out of title.rendered — see iconFromRendered. This stays
    *  the DISPLAY source even now that the id is writable: it is the URL the
@@ -108,6 +115,20 @@ export function iconFromRendered(rendered: string): string {
   return m ? m[1] : "";
 }
 
+/**
+ * The label when title.raw is EMPTY. WordPress blanks the stored title of an
+ * item tied to a post whenever it equals that post's title (nav-menu.php,
+ * "blank default title to sync with the original object's title") and fills
+ * it back in at read time. Only title.rendered carries that filled-in value,
+ * wrapped by the menu-image plugin as `<span class="menu-image-title">LABEL
+ * </span><img …>`, so the span's text is taken, else the tag-stripped whole.
+ */
+export function labelFromRendered(rendered: string): string {
+  const html = rendered ?? "";
+  const m = /<span[^>]*menu-image-title[^>]*>([\s\S]*?)<\/span>/i.exec(html);
+  return decodeEntities((m ? m[1] : html).replace(/<[^>]*>/g, "")).trim();
+}
+
 export async function listMenus(token?: string): Promise<MenuSummary[]> {
   const { data } = await adminFetch<RawMenu[]>("/wp/v2/menus", {
     token,
@@ -139,11 +160,13 @@ export async function listMenuItems(menuId: number, token?: string): Promise<Men
   });
   return (data ?? []).map((i) => ({
     id: i.id,
-    label: decodeEntities(i.title?.raw ?? "").trim(),
+    label: decodeEntities(i.title?.raw ?? "").trim() || labelFromRendered(i.title?.rendered ?? ""),
     url: i.url ?? "",
     order: i.menu_order ?? 0,
     parent: i.parent ?? 0,
     type: i.type ?? "custom",
+    object: i.type === "custom" ? "" : (i.object ?? ""),
+    objectId: i.type === "custom" ? 0 : (i.object_id ?? 0),
     target: i.target ?? "",
     icon: iconFromRendered(i.title?.rendered ?? ""),
     iconId: Number(i.meta?._thumbnail_id ?? 0) || 0,

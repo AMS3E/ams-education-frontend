@@ -5,6 +5,33 @@ general one: Session 14 is the public menu, Session 15 the public fast read
 path, Session 20 the public site's article sliders. Entries are chronological,
 not split by area, because most of them touch both.
 
+## PORT (2026-11-13): infotainment's dashboard up to b8564a7, via economy e880585
+
+Sessions 44+ of this repo live in `git log`, not here (this log was frozen at
+S43 when the repo was cloned). This entry only marks the big port.
+
+Education now runs the same dashboard as economy e880585, which is
+infotainment b8564a7 plus economy's own fixes: the work-tool restyle,
+Khmer/English per person (`src/lib/i18n`), dashboard rework with long chart
+ranges, Profile, Docs (`/admin/docs`, the same project manual on all three
+sites), New program dialog, Menus program picker + item dialog,
+WordPress-driven seasons, Next 16.4.6. From economy: `getValidatedSession` on
+/login, logout on 401, sign-in error codes, the category-required save guard.
+
+Kept from education: its post-template map and always-sent `template`,
+refetch-on-focus for the Articles list, the public site, the favicon files
+(src/app/icon.png). Replaced by infotainment's later versions of education's
+own originals: the closing `spacer-last` spacer, the login page's safe-area
+frame, getPostPermalink. Brand: "AMS Education", the favicon's light blue
+#1BA5ED -> deep blue #1A36AE. The esbuild devDependency pin (2026-09-03) is
+gone: the shared lock carries the nested esbuild @wordpress/theme wants and
+installs clean with npm 10.9.8, Dokploy's version.
+
+Plugins: ams-frontend-api is now infotainment's 1.28.0 (education edition: own
+embed origins); ams-fast-api is infotainment's 1.12.1 with the `education`
+CDN bucket. Both zips built in docs/wordpress/ (gitignored); upload them
+before testing the new dashboard.
+
 ## SESSION 43 (2026-08-25): picture applies on upload; every role shows; wp-admin shows the picture too; profile page full-width
 
 Owner's report, from the second machine right after pulling b52664f: (1) gave

@@ -28,7 +28,9 @@ export interface MediaItem {
   id: number;
   title: string;
   url: string;
-  /** Small preview URL (thumbnail/medium), falling back to the full source. */
+  /** Preview URL: the 768px rendition first (medium_large, then large,
+   *  medium, thumbnail), falling back to the full source. Was thumbnail-first
+   *  (150px) until 2026-11-11, which the Media grid drew blurry. */
   thumb: string;
   mime: string;
   type: string; // image | video | audio | file
@@ -77,7 +79,13 @@ function map(m: RawMedia): MediaItem {
     id: m.id,
     title: decodeEntities(m.title?.rendered ?? "").trim() || `#${m.id}`,
     url: m.source_url ?? "",
-    thumb: sizes.thumbnail?.source_url ?? sizes.medium?.source_url ?? m.source_url ?? "",
+    thumb:
+      sizes.medium_large?.source_url ??
+      sizes.large?.source_url ??
+      sizes.medium?.source_url ??
+      sizes.thumbnail?.source_url ??
+      m.source_url ??
+      "",
     mime: m.mime_type ?? "",
     type: kindFromMime(m.mime_type ?? ""),
     width: det.width ?? 0,

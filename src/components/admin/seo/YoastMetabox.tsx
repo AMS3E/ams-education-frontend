@@ -21,6 +21,9 @@ import { css } from "@/styled-system/css";
 import { Icon } from "../icons";
 import { BRAND_MARK } from "../brand";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { useI18n } from "../i18n";
+import { kmDate } from "@/lib/i18n/km-date";
+import type { Locale, MessageKey } from "@/lib/i18n";
 
 /* ---- Yoast's own light palette (literals on purpose — see header) ---- */
 export const Y = {
@@ -65,11 +68,13 @@ function useMounted(): boolean {
   return useSyncExternalStore(noopSubscribe, () => true, () => false);
 }
 
-/** "2026-07-30T10:42:02" -> "30 Jul 2026" (how Google prefixes dated snippets). */
-function googleDate(iso: string): string {
+/** "2026-07-30T10:42:02" -> "30 Jul 2026" (how Google prefixes dated snippets);
+ *  Khmer month names when the dashboard is in Khmer. */
+function googleDate(iso: string, locale: Locale): string {
   const [d] = (iso ?? "").split("T");
   const [y, m, day] = d.split("-").map(Number);
   if (!y || !m || !day) return "";
+  if (locale === "km") return kmDate(y, m, day, { year: true });
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${day} ${MONTHS[m - 1]} ${y}`;
 }
@@ -77,7 +82,7 @@ function googleDate(iso: string): string {
 type Verdict = "good" | "warn" | "bad";
 interface Check {
   verdict: Verdict;
-  text: string;
+  text: MessageKey;
 }
 
 const dot = (v: Verdict) => (v === "good" ? Y.good : v === "warn" ? Y.warn : Y.bad);
@@ -316,14 +321,15 @@ export default function YoastMetabox({
    *  its own Save/Publish button carries these fields. */
   footer?: ReactNode;
 }) {
+  const { t, locale } = useI18n();
   const [previewMode, setPreviewMode] = useState<"mobile" | "desktop">("mobile");
   const [open, setOpen] = useState({ keyphrase: true, appearance: true, analysis: true });
 
   const mounted = useMounted();
 
   // What the public site will actually render (mirrors mapArticle's fallbacks).
-  const effectiveTitle = seoTitle.trim() || `${headline.trim() || "(untitled)"} — AMS Education`;
-  const effectiveDesc = metaDesc.trim() || excerpt.trim() || "Google will improvise a snippet from the article body.";
+  const effectiveTitle = seoTitle.trim() || `${headline.trim() || t("articles.seo.untitled")} — AMS Education`;
+  const effectiveDesc = metaDesc.trim() || excerpt.trim() || t("articles.seo.improvise");
 
   // Measured on the client only (canvas); 0 until mounted.
   const titlePx = mounted ? textWidth(effectiveTitle, "20px Arial, 'Battambang', sans-serif") : 0;
@@ -340,46 +346,46 @@ export default function YoastMetabox({
     if (descLen === 0) {
       out.push(
         excerpt.trim()
-          ? { verdict: "warn", text: "No meta description — Google gets the excerpt instead. Write one to control the snippet." }
-          : { verdict: "bad", text: "No meta description and no excerpt — Google will improvise from the article body." },
+          ? { verdict: "warn", text: "articles.seo.chkNoDescExcerpt" }
+          : { verdict: "bad", text: "articles.seo.chkNoDescNoExcerpt" },
       );
     } else if (descLen < 50) {
-      out.push({ verdict: "warn", text: "The meta description is quite short — there is room to say more." });
+      out.push({ verdict: "warn", text: "articles.seo.chkDescShort" });
     } else if (descLen > 160) {
-      out.push({ verdict: "warn", text: "The meta description is over ~160 characters — Google will cut it off." });
+      out.push({ verdict: "warn", text: "articles.seo.chkDescLong" });
     } else {
-      out.push({ verdict: "good", text: "The meta description is a good length." });
+      out.push({ verdict: "good", text: "articles.seo.chkDescGood" });
     }
 
     if (mounted && titlePx > 0) {
       out.push(
         titlePx <= TITLE_LIMIT_PX
-          ? { verdict: "good", text: "The SEO title fits within Google's display width." }
-          : { verdict: "warn", text: "The SEO title is wider than Google displays — it will be cut off in results." },
+          ? { verdict: "good", text: "articles.seo.chkTitleFits" }
+          : { verdict: "warn", text: "articles.seo.chkTitleWide" },
       );
     }
 
     if (kw === "") {
-      out.push({ verdict: "warn", text: "No focus keyphrase set for this article." });
+      out.push({ verdict: "warn", text: "articles.seo.chkNoKw" });
     } else {
       out.push(
         inTitle
-          ? { verdict: "good", text: "The focus keyphrase appears in the SEO title." }
-          : { verdict: "warn", text: "The focus keyphrase does not appear in the SEO title." },
+          ? { verdict: "good", text: "articles.seo.chkKwInTitle" }
+          : { verdict: "warn", text: "articles.seo.chkKwNotInTitle" },
       );
       if (descLen > 0) {
         out.push(
           inDesc
-            ? { verdict: "good", text: "The focus keyphrase appears in the meta description." }
-            : { verdict: "warn", text: "The focus keyphrase does not appear in the meta description." },
+            ? { verdict: "good", text: "articles.seo.chkKwInDesc" }
+            : { verdict: "warn", text: "articles.seo.chkKwNotInDesc" },
         );
       }
     }
 
     out.push(
       featuredThumb
-        ? { verdict: "good", text: "A featured image is set — shares get a picture." }
-        : { verdict: "warn", text: "No featured image — Facebook and Telegram shares will have no picture." },
+        ? { verdict: "good", text: "articles.seo.chkImage" }
+        : { verdict: "warn", text: "articles.seo.chkNoImage" },
     );
 
     return out;
@@ -393,7 +399,7 @@ export default function YoastMetabox({
   const checkRow = (c: Check, i: number) => (
     <li key={i} className={css({ display: "flex", alignItems: "flex-start", gap: "10px", fontSize: "13px", lineHeight: 1.55 })} style={{ color: Y.sub }}>
       <span aria-hidden className={css({ width: "10px", height: "10px", borderRadius: "50%", flex: "none", marginTop: "5px" })} style={{ background: dot(c.verdict) }} />
-      {c.text}
+      {t(c.text)}
     </li>
   );
 
@@ -424,9 +430,9 @@ export default function YoastMetabox({
         </span>
       </div>
 
-      <Section title="Focus keyphrase" open={open.keyphrase} onToggle={() => setOpen((o) => ({ ...o, keyphrase: !o.keyphrase }))}>
+      <Section title={t("articles.seo.focusKw")} open={open.keyphrase} onToggle={() => setOpen((o) => ({ ...o, keyphrase: !o.keyphrase }))}>
         <label className={labelClass} style={{ color: Y.label }} htmlFor="seo-focus-kw">
-          Focus keyphrase
+          {t("articles.seo.focusKw")}
         </label>
         <input
           id="seo-focus-kw"
@@ -434,30 +440,30 @@ export default function YoastMetabox({
           style={fieldStyle}
           value={focusKw}
           onChange={(e) => onFocusKwChange(e.target.value)}
-          placeholder="The word or phrase this article should be found for"
+          placeholder={t("articles.seo.focusKwPlaceholder")}
         />
         <p className={css({ fontSize: "12.5px", marginTop: "7px", lineHeight: 1.5 })} style={{ color: Y.sub }}>
-          Used by the checks below. Khmer works — the checks here are presence and length only, not Yoast&rsquo;s English-grammar analysis.
+          {t("articles.seo.focusKwHelp")}
         </p>
       </Section>
 
-      <Section title="Search appearance" open={open.appearance} onToggle={() => setOpen((o) => ({ ...o, appearance: !o.appearance }))}>
+      <Section title={t("articles.seo.appearance")} open={open.appearance} onToggle={() => setOpen((o) => ({ ...o, appearance: !o.appearance }))}>
         <p className={css({ fontSize: "12.5px", margin: "0 0 14px", lineHeight: 1.5 })} style={{ color: Y.sub }}>
-          Determine how this article should look in Google&rsquo;s search results.
+          {t("articles.seo.appearanceHelp")}
         </p>
 
         <div className={css({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "12px", flexWrap: "wrap" })}>
           <span className={css({ fontSize: "13px", fontWeight: 600 })} style={{ color: Y.label }}>
-            Google preview
+            {t("articles.seo.googlePreview")}
           </span>
           {/* Yoast's Mobile ⇄ Desktop switch. */}
           <span className={css({ display: "inline-flex", alignItems: "center", gap: "9px", fontSize: "12.5px" })} style={{ color: Y.sub }}>
-            Mobile
+            {t("articles.seo.mobile")}
             <button
               type="button"
               role="switch"
               aria-checked={previewMode === "desktop"}
-              aria-label="Preview as desktop result"
+              aria-label={t("articles.seo.previewDesktopAria")}
               onClick={() => setPreviewMode((m) => (m === "mobile" ? "desktop" : "mobile"))}
               className={css({ width: "38px", height: "20px", borderRadius: "10px", border: "none", cursor: "pointer", position: "relative", flex: "none", _focusVisible: { boxShadow: "0 0 0 3px rgba(164,40,106,0.25)" } })}
               style={{ background: Y.purple }}
@@ -468,15 +474,15 @@ export default function YoastMetabox({
                 style={{ background: "#fff", left: previewMode === "mobile" ? "4px" : "20px" }}
               />
             </button>
-            Desktop
+            {t("articles.seo.desktop")}
           </span>
         </div>
 
-        <GooglePreview mode={previewMode} title={effectiveTitle} description={effectiveDesc} date={googleDate(date)} slug={slug} thumb={featuredThumb} />
+        <GooglePreview mode={previewMode} title={effectiveTitle} description={effectiveDesc} date={googleDate(date, locale)} slug={slug} thumb={featuredThumb} />
 
         <div className={css({ marginTop: "20px" })}>
           <label className={labelClass} style={{ color: Y.label }} htmlFor="seo-title">
-            SEO title
+            {t("articles.seo.title")}
           </label>
           <input
             id="seo-title"
@@ -484,34 +490,34 @@ export default function YoastMetabox({
             style={fieldStyle}
             value={seoTitle}
             onChange={(e) => onSeoTitleChange(e.target.value)}
-            placeholder={`${headline.trim() || "(untitled)"} — AMS Education`}
+            placeholder={`${headline.trim() || t("articles.seo.untitled")} — AMS Education`}
           />
           <LengthBar ratio={titlePx / TITLE_LIMIT_PX} verdict={titleVerdict} />
         </div>
 
         <div className={css({ marginTop: "16px" })}>
           <label className={labelClass} style={{ color: Y.label }} htmlFor="seo-slug">
-            Slug
+            {t("articles.seo.slug")}
           </label>
           <input
             id="seo-slug"
             className={fieldClass}
             style={onSlugChange ? fieldStyle : { ...fieldStyle, background: Y.readonlyBg, color: Y.sub }}
             value={slug}
-            placeholder={onSlugChange ? "english-words-with-hyphens" : "Assigned on first save"}
+            placeholder={onSlugChange ? "english-words-with-hyphens" : t("articles.seo.slugAssigned")}
             readOnly={!onSlugChange}
             onChange={onSlugChange ? (e) => onSlugChange(sanitizeSlugInput(e.target.value)) : undefined}
           />
           <p className={css({ fontSize: "12px", marginTop: "6px", lineHeight: 1.5 })} style={{ color: Y.sub }}>
             {onSlugChange
-              ? "English letters, numbers and hyphens only — anything else is dropped as you type. Required before the article can publish; locks once it has."
-              : "Read-only — changing a live article’s URL breaks shared links, and this site has no redirects."}
+              ? t("articles.seo.slugHelp")
+              : t("articles.seo.slugLocked")}
           </p>
         </div>
 
         <div className={css({ marginTop: "16px" })}>
           <label className={labelClass} style={{ color: Y.label }} htmlFor="seo-desc">
-            Meta description
+            {t("articles.seo.metaDesc")}
           </label>
           <textarea
             id="seo-desc"
@@ -520,25 +526,25 @@ export default function YoastMetabox({
             style={{ ...fieldStyle, resize: "vertical" }}
             value={metaDesc}
             onChange={(e) => onMetaDescChange(e.target.value)}
-            placeholder={excerpt.trim() ? "Empty — Google gets the excerpt instead. Write one to control the snippet." : "Describe this article in one or two sentences for the search result."}
+            placeholder={t(excerpt.trim() ? "articles.seo.metaDescExcerpt" : "articles.seo.metaDescPlaceholder")}
           />
           <LengthBar ratio={descLen / 160} verdict={descVerdict} />
           <p className={css({ fontSize: "12px", marginTop: "6px" })} style={{ color: Y.sub }}>
-            {descLen} characters — aim for the bar staying green (about 50–160).
+            {t("articles.seo.chars", { count: descLen })}
           </p>
         </div>
       </Section>
 
-      <Section title="SEO analysis" open={open.analysis} onToggle={() => setOpen((o) => ({ ...o, analysis: !o.analysis }))}>
+      <Section title={t("articles.seo.analysis")} open={open.analysis} onToggle={() => setOpen((o) => ({ ...o, analysis: !o.analysis }))}>
         {mounted ? (
           <>
-            {checkGroup("Problems", problems)}
-            {checkGroup("Improvements", improvements)}
-            {checkGroup("Good results", good)}
+            {checkGroup(t("articles.seo.problems"), problems)}
+            {checkGroup(t("articles.seo.improvements"), improvements)}
+            {checkGroup(t("articles.seo.good"), good)}
           </>
         ) : (
           <p className={css({ fontSize: "12.5px" })} style={{ color: Y.sub }}>
-            Analyzing…
+            {t("articles.seo.analyzing")}
           </p>
         )}
       </Section>

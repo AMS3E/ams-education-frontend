@@ -7,6 +7,8 @@ import { css, cx } from "@/styled-system/css";
 import { ac } from "./tokens";
 import { ADMIN_FONT_STACK, adminFont } from "./font";
 import { Icon } from "./icons";
+import { buttonClass } from "./ui";
+import { fieldBox } from "./fieldLook";
 
 export interface Option {
   label: string;
@@ -98,7 +100,7 @@ export function Dropdown({
   minWidth?: number;
   align?: "left" | "right";
   /** How the TRIGGER draws. "control" is the boxed 36px select every filter
-   *  toolbar uses. "link" is the bare accent-coloured value the article
+   *  toolbar uses. "link" is the bare value (ink, accent on hover) the article
    *  editor's summary rows use (Status reads "Draft", not a boxed select) —
    *  same menu, same portal, same keyboard behaviour, just no chrome, for
    *  putting a real chooser in a label-left / value-right row. */
@@ -161,7 +163,21 @@ export function Dropdown({
           // face. Re-declaring the variable here and naming the stack puts the
           // menu back on Plus Jakarta Sans — without losing the per-glyph Khmer
           // fallback that article titles in these menus depend on.
-          className={cx(adminFont.variable, css({ position: "fixed", zIndex: 1000011, padding: "6px", borderRadius: "10px", overflowY: "auto", overscrollBehavior: "contain" }))}
+          className={cx(
+            adminFont.variable,
+            css({
+              position: "fixed",
+              zIndex: 1000011,
+              padding: "6px",
+              borderRadius: "12px",
+              overflowY: "auto",
+              overscrollBehavior: "contain",
+              // FB pop-in: a short scale-and-fade from the trigger's side;
+              // fade only when the reader asks for less motion.
+              animation: "adminPopIn 160ms token(easings.adminOut)",
+              _motionReduce: { animation: "adminFadeIn 160ms ease" },
+            }),
+          )}
           style={{
             fontFamily: ADMIN_FONT_STACK,
             top: box.top,
@@ -174,8 +190,8 @@ export function Dropdown({
             // of letting a narrow viewport hand back a menu that overflows.
             minWidth: Math.min(minWidth, box.maxWidth),
             background: ac.surface,
-            border: `1px solid ${ac.border}`,
             boxShadow: ac.shadowMd,
+            transformOrigin: box.top !== undefined ? "top" : "bottom",
           }}
         >
           {options.map((o) => (
@@ -188,10 +204,11 @@ export function Dropdown({
                 onSelect(o.value);
                 onClose();
               }}
-              className={css({ display: "block", width: "100%", textAlign: "left", padding: "7px 10px", borderRadius: "7px", cursor: "pointer", fontSize: "13px", lineHeight: 1.5, border: "none", background: "transparent", fontFamily: "inherit", _hover: { background: ac.surfaceHover }, _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "-2px" } })}
-              style={{ color: selected === o.value ? ac.text : ac.sub }}
+              className={css({ display: "flex", alignItems: "center", gap: "10px", width: "100%", minHeight: "34px", textAlign: "left", padding: "6px 10px", borderRadius: "6px", cursor: "pointer", fontSize: "14px", lineHeight: 1.45, border: "none", background: "transparent", fontFamily: "inherit", transition: "background-color 120ms ease", _pointerHover: { background: ac.fill }, _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "-2px" } })}
+              style={{ color: ac.text, fontWeight: selected === o.value ? 500 : 400 }}
             >
-              {o.label}
+              <span className={css({ flex: 1, minWidth: 0 })}>{o.label}</span>
+              {selected === o.value ? <Icon name="check" size={16} strokeWidth={2} style={{ color: ac.accentText, flex: "none" }} /> : null}
             </button>
           ))}
         </div>
@@ -208,25 +225,33 @@ export function Dropdown({
         aria-expanded={open}
         className={
           variant === "link"
-            ? css({ fontSize: "12.5px", fontWeight: 600, cursor: "pointer", border: "none", background: "transparent", padding: "2px 0", display: "flex", alignItems: "center", gap: "4px", maxWidth: "100%", _hover: { textDecoration: "underline" } })
-            : css({
-          height: "36px",
-          padding: "0 12px",
-          display: "flex",
-          alignItems: "center",
-          gap: "6px",
-          borderRadius: "8px",
-          fontSize: "13px",
-          cursor: "pointer",
-          whiteSpace: "nowrap",
-          transition: "border-color .12s, background .12s",
-          _hover: { borderColor: ac.borderStrong },
-        })
+            ? css({ fontSize: "12.5px", fontWeight: 600, cursor: "pointer", border: "none", background: "transparent", padding: "2px 0", display: "flex", alignItems: "center", gap: "4px", maxWidth: "100%", color: "var(--colors-admin-text)", _pointerHover: { textDecoration: "underline", color: "var(--colors-admin-accent-text)" } })
+            : // A gray pill (FB neutral button); the menu is open → a step darker.
+              css({
+                height: "36px",
+                padding: "0 12px 0 14px",
+                display: "flex",
+                alignItems: "center",
+                gap: "7px",
+                borderRadius: "999px",
+                border: 0,
+                fontFamily: "inherit",
+                fontSize: "14px",
+                fontWeight: 500,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                transition: "background-color token(durations.adminFast) ease, color token(durations.adminFast) ease, border-color token(durations.adminFast) ease, box-shadow token(durations.adminFast) ease, opacity token(durations.adminFast) ease, transform token(durations.adminPress) token(easings.adminOut)",
+                _motionSafe: { "&:active": { transform: "scale(0.97)" } },
+                _pointerHover: { background: "var(--colors-admin-fill-hover)" },
+              })
         }
         style={
           variant === "link"
-            ? { color: hasValue ? ac.accentText : ac.muted }
-            : { background: ac.surface, border: `1px solid ${ac.border}`, color: hasValue ? ac.text : ac.muted }
+            ? // Plain ink, the accent on hover (2026-11-10); a placeholder is grey.
+              hasValue
+              ? undefined
+              : { color: ac.muted }
+            : { background: open ? ac.fillHover : ac.fill, color: hasValue ? ac.text : ac.sub }
         }
       >
         {/* The label truncates rather than widening the row: template names run
@@ -255,7 +280,16 @@ export function SearchInput({
   value,
   onValueChange,
   autoFocus = false,
+  round = false,
+  height = 34,
+  ariaLabel,
+  onKeyDown,
 }: {
+  /** Enter-to-add and the like (the editor's tag box). */
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  /** The box's accessible name when the placeholder is not a good one (it
+   *  carries a live count, say). Defaults to the placeholder. */
+  ariaLabel?: string;
   placeholder: string;
   width?: string;
   name?: string;
@@ -265,10 +299,19 @@ export function SearchInput({
   /** For a search box that IS the popover's purpose (the editor's Author
    *  picker): the caret lands in it as the panel opens. */
   autoFocus?: boolean;
+  /** Fully round, for a search box sitting inside a pill capsule (the
+   *  Articles toolbar, owner 2026-11-11): the capsule's 26px corner minus its
+   *  6px padding is 20px, more than half this 36px box, so it reads as a
+   *  pill. The icon and text move in 2px to clear the rounder end. */
+  round?: boolean;
+  /** The box's height in px. 40 beside a Segmented switch (32px buttons in a
+   *  4px track), so a capsule holding both keeps an even 6px all round
+   *  (Media, owner 2026-11-11); 36 everywhere else. */
+  height?: number;
 }) {
   return (
     <div className={css({ position: "relative", flex: 1 })} style={{ maxWidth: width }}>
-      <Icon name="search" size={15} style={{ position: "absolute", left: 12, top: 10, color: ac.faint }} />
+      <Icon name="search" size={16} strokeWidth={2} style={{ position: "absolute", left: round ? 14 : 12, top: (height - 16) / 2, color: ac.muted, pointerEvents: "none" }} />
       <input
         name={name}
         autoFocus={autoFocus}
@@ -276,41 +319,51 @@ export function SearchInput({
         value={value}
         onChange={onValueChange ? (e) => onValueChange(e.target.value) : undefined}
         placeholder={placeholder}
+        aria-label={ariaLabel ?? placeholder}
+        onKeyDown={onKeyDown}
         type="search"
-        className={css({
-          width: "100%",
-          height: "36px",
-          padding: "0 12px 0 36px",
-          borderRadius: "8px",
-          fontSize: "13.5px",
-          _placeholder: { color: "var(--colors-admin-faint)" },
-          _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "2px" },
-        })}
-        style={{ background: ac.surface, border: `1px solid ${ac.border}`, color: ac.text }}
+        data-round={round ? "" : undefined}
+        style={height !== 34 ? { height } : undefined}
+        // The outlined field (fieldLook.ts), at the toolbar's own height.
+        className={cx(
+          fieldBox,
+          css({
+            width: "100%",
+            height: "34px",
+            padding: "0 12px 0 36px",
+            "&[data-round]": { borderRadius: "999px", paddingLeft: "38px", paddingRight: "14px" },
+            fontFamily: "inherit",
+            fontSize: "14px",
+            color: "var(--colors-admin-text)",
+            outline: "none",
+            _placeholder: { color: "var(--colors-admin-faint)" },
+            "@media (pointer: coarse)": { fontSize: "16px" },
+          }),
+        )}
       />
     </div>
   );
 }
 
-// The single red primary button — new article, upload, add user, etc. Pass
-// `href` to render it as a navigation link (e.g. into a create flow).
+// The single primary (blue pill) button — new article, upload, add user, etc.
+// Pass `href` to render it as a navigation link (e.g. into a create flow).
 export function PrimaryButton({ label, icon = "plus" as const, href }: { label: string; icon?: "plus" | "upload"; href?: string }) {
-  const cls = css({ height: "36px", padding: "0 16px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "7px", border: "none", color: "var(--colors-admin-accent-fg)", transition: "background .12s, box-shadow .12s", boxShadow: ac.shadowSm, _hover: { background: ac.accentHover } });
+  const cls = buttonClass("primary", "md");
   const inner = (
     <>
-      <Icon name={icon} size={13} strokeWidth={2} />
+      <Icon name={icon} size={16} strokeWidth={2} />
       {label}
     </>
   );
   if (href) {
     return (
-      <Link href={href} className={cls} style={{ background: ac.accent }}>
+      <Link href={href} className={cls}>
         {inner}
       </Link>
     );
   }
   return (
-    <button type="button" className={cls} style={{ background: ac.accent }}>
+    <button type="button" className={cls}>
       {inner}
     </button>
   );

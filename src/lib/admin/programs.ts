@@ -25,6 +25,13 @@ export interface ProgramItem {
   type: "Movie" | "TV Show";
   status: string;
   poster: string;
+  /** "/program/<slug>" on the public site — PUBLISHED programs the routing
+   *  registry knows only (set by the BFF route); absent otherwise, so the
+   *  shelf never shows a View link that leads nowhere. */
+  publicPath?: string;
+  /** The program's page on the WORDPRESS site, for the card's View button
+   *  (published programs only; set by the BFF route). */
+  siteUrl?: string;
 }
 
 async function fetchType(restBase: string, type: ProgramItem["type"], token?: string): Promise<ProgramItem[]> {

@@ -16,11 +16,13 @@
 // `mapEpisode` lives in this file rather than in api/mappers.ts because it is
 // not a field rename: the slug it produces depends on the whole episode list.
 
+import { unstable_rethrow } from "next/navigation";
 import { apiFetch } from "./api/client";
 import { decodeEntities } from "./api/mappers";
 import { toVideo, type Video } from "./api/video";
 import type { HomeCard } from "./home-data";
 import type { WpEpisode, WpListEnvelope } from "./api/wp-types";
+import { parseEpisodeLabel } from "./admin/episode-label";
 
 export const episodeHref = (programSlug: string, episodeSlug: string) =>
   `/program/${programSlug}/${episodeSlug}`;
@@ -37,6 +39,11 @@ export interface Episode {
   title: string;
   /** WordPress's raw label, e.g. "S1:E59". "" when the CMS has none. */
   episodeNumber: string;
+  /** The season it sits in on the WordPress site, by POSITION (1 = the first
+   *  season in wp-admin's Seasons & Episodes box); 0 = in none. Set by
+   *  fetchShowEpisodes from web/tv-show-seasons (afa 1.26.0); the label's
+   *  season when that list can't be read. */
+  season: number;
   /** Index into the show's seasons. Unreliable — see WpEpisode.season_id. */
   seasonId: number;
   /** "" for the episodes with no featured image; CoverImage renders its empty state. */
@@ -70,12 +77,15 @@ const KHMER_DIGITS = ["០", "១", "២", "៣", "៤", "៥", "៦", "៧", "�
 /** 12 -> "១២". */
 const toKhmerDigits = (n: number) => String(n).replace(/\d/g, (d) => KHMER_DIGITS[Number(d)]);
 
-/** The season an episode's LABEL claims: "S2:E26" -> 2. 0 when unlabelled.
+/** The season an episode is in, as the WordPress site shows it (2026-11-12).
  *
- *  The label, not `seasonId`: the meta field is an index editors have left wrong
- *  on plenty of episodes, while the label is what every listing on the site
- *  prints — grouping by anything else would contradict the text on the cards. */
-export const seasonOf = (ep: Episode) => numberTuple(ep.episodeNumber)[0] ?? 0;
+ *  It used to be the LABEL's season ("S2:E26" -> 2). That held while every show
+ *  numbered its seasons like its labels, but Daily Feed has 12 seasons (one per
+ *  month, all years pooled) while its labels only ever say S1/S2, so this site
+ *  showed 2 seasons where WordPress shows 12. Now the season list itself
+ *  (web/tv-show-seasons: list membership, else `_tv_show_season_id`), named by
+ *  position the way the theme's dropdown does ("រដូវកាលទី ១" … "១២"). */
+export const seasonOf = (ep: Episode) => ep.season;
 
 export interface Season {
   /** The season number as labelled; unlabelled episodes follow Eco and use 1. */
@@ -127,22 +137,23 @@ function slugFromLabel(label: string): string {
   return tokens.join("-");
 }
 
-/** Ascending, by the label's numbers read left to right. Episodes with no label
- *  have no place in the sequence, so they sort last. `id` breaks the ties that
- *  daily-feed's seven duplicate labels would otherwise leave to `sort`'s whim. */
+/** Ascending, by the label's season and then its episode number, which is the
+ *  LAST number: Daily Feed's "S2:24:E423" (the middle number is the year) is
+ *  season 2, episode 423. Read left to right as a tuple it was [2, 24, 423],
+ *  which sorted every 2024-26 episode in front of "S2:E25" (2026-11-12).
+ *  Episodes with no label have no place in the sequence, so they sort last.
+ *  `id` breaks the ties that daily-feed's seven duplicate labels would
+ *  otherwise leave to `sort`'s whim. */
 function compareEpisodes(a: Episode, b: Episode): number {
-  const x = numberTuple(a.episodeNumber);
-  const y = numberTuple(b.episodeNumber);
-
-  if (x.length === 0 || y.length === 0) {
-    if (x.length !== y.length) return x.length === 0 ? 1 : -1;
+  const xs = numberTuple(a.episodeNumber).length;
+  const ys = numberTuple(b.episodeNumber).length;
+  if (xs === 0 || ys === 0) {
+    if (xs !== ys) return xs === 0 ? 1 : -1;
+    return a.id - b.id;
   }
-
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const diff = (x[i] ?? -1) - (y[i] ?? -1);
-    if (diff !== 0) return diff;
-  }
-  return a.id - b.id;
+  const x = parseEpisodeLabel(a.episodeNumber);
+  const y = parseEpisodeLabel(b.episodeNumber);
+  return x.season - y.season || x.episode - y.episode || a.id - b.id;
 }
 
 /** Slugs must be unique within a show, and stable as episodes are added.
@@ -173,6 +184,8 @@ function mapEpisode(e: WpEpisode): Episode {
     slug: slugFromLabel(e.episode_number ?? ""),
     title: e.title,
     episodeNumber: e.episode_number ?? "",
+    // The label's season until fetchShowEpisodes places it in WordPress's list.
+    season: parseEpisodeLabel(e.episode_number ?? "").season,
     seasonId: e.season_id ?? 0,
     thumbnail: e.post_thumbnail || "",
     // Sent by the plugin from 1.5.0 on; "" from an older plugin, and the rows
@@ -203,14 +216,35 @@ function fetchPage(tvShowId: number, page: number) {
  *  and 3 of the error-handling note in api/client.ts. The CARD helpers below
  *  degrade instead, because a rail is decoration. */
 export async function fetchShowEpisodes(tvShowId: number): Promise<Episode[]> {
-  const first = await fetchPage(tvShowId, 1);
+  const [first, seasons] = await Promise.all([fetchPage(tvShowId, 1), fetchSeasonPositions(tvShowId)]);
   const pages = Math.min(first.total_page || 1, MAX_PAGES);
   const rest = await Promise.all(
     Array.from({ length: Math.max(0, pages - 1) }, (_, i) => fetchPage(tvShowId, i + 2)),
   );
 
   const rows = [first, ...rest].flatMap(env => env.data ?? []).map(mapEpisode);
-  return assignSlugs(rows).sort(compareEpisodes);
+  const placed = seasons ? rows.map(row => ({ ...row, season: seasons.get(row.id) ?? 0 })) : rows;
+  return assignSlugs(placed).sort(compareEpisodes);
+}
+
+/** episode id -> its season's POSITION (1-based; 0 = in none), from the
+ *  show's own season list (afa 1.26.0 web/tv-show-seasons). null when the
+ *  list can't be read: the episodes then keep the label's season, as before,
+ *  rather than the page failing. Same cache and tags as the episode list, so a
+ *  publish refreshes both together. */
+async function fetchSeasonPositions(tvShowId: number): Promise<Map<number, number> | null> {
+  try {
+    const env = await apiFetch<{ status: string; data?: { episodes?: [number, number][] } | null }>(
+      `/wp/v2/web/tv-show-seasons?tv_show=${tvShowId}`,
+      { revalidate: 3600, tags: ["episodes", `tv-show:${tvShowId}`] },
+    );
+    const list = env.data?.episodes;
+    if (!Array.isArray(list)) return null;
+    return new Map(list.map(([id, index]) => [Number(id), Number(index) >= 0 ? Number(index) + 1 : 0]));
+  } catch (e) {
+    unstable_rethrow(e); // Next's own signals are not "no list"
+    return null;
+  }
 }
 
 function toCard(ep: Episode, programSlug: string): HomeCard {
@@ -342,6 +376,9 @@ export function episodeFromRail(item: RailEpisode): Episode {
     slug,
     title: item.title,
     episodeNumber: item.label,
+    // The rail carries no season list, so the label's season stands in (the
+    // same fallback fetchShowEpisodes uses when web/tv-show-seasons fails).
+    season: Number(item.label.match(/^S(\d+)/i)?.[1] ?? 0),
     seasonId: Number(item.label.match(/^S(\d+)/i)?.[1] ?? 0),
     thumbnail: item.thumbnail,
     runTime,

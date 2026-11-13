@@ -114,3 +114,50 @@ export function formatSiteDateLong(iso: string): string {
   const h12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
   return `${p.day} ${MONTHS_SHORT[p.month - 1]} ${p.year}, ${h12}:${pad(p.minute)} ${p.hour >= 12 ? "pm" : "am"}`;
 }
+
+/** "5 Nov 2026" — a list row's date line. */
+export function formatSiteDay(iso: string): string {
+  const p = parseSiteDate(iso);
+  if (!p) return "";
+  return `${p.day} ${MONTHS_SHORT[p.month - 1]} ${p.year}`;
+}
+
+/** Whole calendar days from `iso` to today on the SITE's clock (Phnom Penh),
+ *  so "yesterday" means the site's yesterday whatever the reader's timezone.
+ *  Negative for a future date; null when `iso` is not a date. */
+export function siteDaysAgo(iso: string): number | null {
+  const p = parseSiteDate(iso);
+  const n = parseSiteDate(siteNowIso());
+  if (!p || !n) return null;
+  return Math.round((Date.UTC(n.year, n.month - 1, n.day) - Date.UTC(p.year, p.month - 1, p.day)) / 86400000);
+}
+
+/** "Today" / "Yesterday" / "3 days ago" / "2 months ago" / "in 4 days" — the
+ *  line under a row's date. */
+export function siteRelativeDay(iso: string): string {
+  const d = siteDaysAgo(iso);
+  if (d === null) return "";
+  if (d === 0) return "Today";
+  if (d === 1) return "Yesterday";
+  if (d === -1) return "Tomorrow";
+  if (d < 0) return `in ${-d} days`;
+  if (d < 30) return `${d} days ago`;
+  const months = Math.round(d / 30.44);
+  if (months < 12) return months <= 1 ? "a month ago" : `${months} months ago`;
+  const years = Math.round(d / 365.25);
+  return years <= 1 ? "a year ago" : `${years} years ago`;
+}
+
+/** The calendar week holding today on the site clock, Monday to Sunday, as
+ *  "YYYY-MM-DD" (the dashboard strip, owner rule 2026-11-10). Mirrors fast.php's
+ *  ams_fast_week_bounds(). Pure calendar maths on UTC dates, so the browser's
+ *  own zone never enters into it. */
+export function siteWeekBounds(nowIso: string = siteNowIso()): { from: string; to: string } {
+  const [y, m, d] = nowIso.slice(0, 10).split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  const back = (day.getUTCDay() + 6) % 7; // Monday 0 … Sunday 6
+  const monday = new Date(day.getTime() - back * 86_400_000);
+  const sunday = new Date(monday.getTime() + 6 * 86_400_000);
+  const ymd = (t: Date) => `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+  return { from: ymd(monday), to: ymd(sunday) };
+}

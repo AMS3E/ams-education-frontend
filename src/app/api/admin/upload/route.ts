@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { uploadImage } from "@/lib/admin/upload";
+import { getT } from "@/lib/i18n/server";
 
 // Media upload endpoint for the admin dashboard. A Route Handler (not a
 // Server Action) on purpose: the browser posts the file as raw multipart and
@@ -9,10 +10,11 @@ import { uploadImage } from "@/lib/admin/upload";
 export async function POST(req: Request) {
   try {
     const form = await req.formData();
-    const result = await uploadImage(form.get("file"));
+    const result = await uploadImage(form.get("file"), await getT());
     return NextResponse.json(result, { status: result.ok ? 200 : result.authExpired ? 401 : 400 });
   } catch (e) {
     console.warn(`[api/admin/upload] ${e instanceof Error ? e.message : String(e)}`);
-    return NextResponse.json({ ok: false, error: "Upload failed on the server — check the server console." }, { status: 500 });
+    const t = await getT();
+    return NextResponse.json({ ok: false, error: t("programs.uploadServerFailed") }, { status: 500 });
   }
 }

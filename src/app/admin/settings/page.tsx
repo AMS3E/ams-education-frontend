@@ -8,17 +8,24 @@ import { readCategories, type CategoryNode } from "@/lib/admin/categories";
 import { readPrograms, type ProgramItem } from "@/lib/admin/programs";
 import { readFeaturedConfig, type FeaturedConfig } from "@/lib/admin/featured";
 import { AdminAuthError } from "@/lib/admin/client";
+import { adminTitleT } from "@/lib/admin/title";
+import { getT } from "@/lib/i18n/server";
+
+export async function generateMetadata() {
+  return adminTitleT("nav.settings");
+}
 
 export default async function AdminSettingsPage() {
   const session = await getSession();
   if (!session) redirect("/login");
 
   if (!can(session.user, "manage_options")) {
+    const t = await getT();
     return (
       <div className={css({ padding: "20px 22px" })}>
-        <h1 className={css({ fontSize: "20px", fontWeight: 600 })}>Settings</h1>
+        <h1 className={css({ fontSize: "20px", fontWeight: 600 })}>{t("nav.settings")}</h1>
         <p className={css({ fontSize: "13px", marginTop: "8px" })} style={{ color: ac.muted }}>
-          Your account doesn&rsquo;t have permission to change site settings.
+          {t("core.settings.noPermission")}
         </p>
       </div>
     );

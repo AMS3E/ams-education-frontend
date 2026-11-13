@@ -4,7 +4,7 @@
  * Description: SHORTINIT direct-SQL read path for the AMS admin dashboard. Serves
  *              the same data as WP REST at ~1/13th the cost by skipping the
  *              plugin/theme/hook/REST boot. INSTALL BUT DO NOT ACTIVATE.
- * Version:     1.8.5
+ * Version:     1.12.1
  * Author:      Soth Kimleng
  *
  * ---------------------------------------------------------------------------
@@ -33,7 +33,10 @@
  * X-AMS-Token that ams-frontend-api mints, verifies its HMAC against the same
  * derived key, loads that user's capabilities out of the database, and scopes
  * every query to what WordPress itself would let that user read. It is
- * read-only: every statement it runs is a SELECT.
+ * read-only: every statement it runs is a SELECT — except, since 1.12.0, the
+ * writes to its own day-totals table ({prefix}ams_daily_views), done after a
+ * dashboard reply has been sent. Deleting the plugin leaves that table
+ * behind; it is safe to drop by hand.
  *
  * TO REMOVE: wp-admin -> Plugins -> Delete. Nothing else references it.
  */

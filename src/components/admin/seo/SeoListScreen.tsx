@@ -13,6 +13,8 @@ import { Icon } from "../icons";
 import { SearchInput } from "../Dropdown";
 import { Surface, PageHeader, Button, StatusPill, Table, Th, Td, Tr, TableFooter, EmptyState } from "../ui";
 import type { SeoListResult } from "@/lib/admin/seo";
+import { useI18n } from "../i18n";
+import { statusLabel } from "../articles/article-i18n";
 
 const PER_PAGE = 20;
 
@@ -40,6 +42,7 @@ export default function SeoListScreen({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { t, intl } = useI18n();
 
   const go = (next: { q?: string; page?: number }) => {
     const q = next.q ?? query.q;
@@ -66,14 +69,14 @@ export default function SeoListScreen({
   return (
     <div className={css({ maxWidth: "1440px" })}>
       <PageHeader
-        trail={[{ label: "Site" }, { label: "SEO" }]}
-        title="SEO"
-        sub={result ? `How ${total.toLocaleString("en-US")} articles appear in Google and on shares` : "Search appearance across articles"}
+        trail={[{ label: t("articles.seo.site") }, { label: t("articles.page.seo") }]}
+        title={t("articles.page.seo")}
+        sub={result ? t("articles.seo.listSub", { count: total.toLocaleString(intl) }) : t("articles.seo.listSubEmpty")}
       />
 
       <div className={css({ display: "flex", alignItems: "center", gap: "10px", marginTop: "20px", flexWrap: "wrap" })}>
         <form onSubmit={onSearch} className={css({ display: "flex" })}>
-          <SearchInput placeholder="Search articles…" name="q" defaultValue={query.q} width="300px" />
+          <SearchInput placeholder={t("articles.seo.searchPlaceholder")} name="q" defaultValue={query.q} width="300px" />
         </form>
       </div>
 
@@ -81,25 +84,25 @@ export default function SeoListScreen({
         <Table>
           <thead>
             <tr>
-              <Th>Article</Th>
-              <Th width="110px">Status</Th>
-              <Th width="170px">SEO title</Th>
-              <Th width="190px">Meta description</Th>
-              <Th width="150px">Focus keyphrase</Th>
-              <Th width="110px">Date</Th>
+              <Th>{t("common.article")}</Th>
+              <Th width="110px">{t("articles.list.status")}</Th>
+              <Th width="170px">{t("articles.seo.title")}</Th>
+              <Th width="190px">{t("articles.seo.metaDesc")}</Th>
+              <Th width="150px">{t("articles.seo.focusKw")}</Th>
+              <Th width="110px">{t("articles.list.date")}</Th>
             </tr>
           </thead>
           <tbody>
             {result === null ? (
               <tr>
                 <Td colSpan={6}>
-                  <EmptyState icon="x" title="Couldn't load articles" body="WordPress didn't answer. Reload the page to try again." />
+                  <EmptyState icon="x" title={t("articles.list.loadFailed")} body={t("articles.seo.reload")} />
                 </Td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
                 <Td colSpan={6}>
-                  <EmptyState icon="search" title="No articles match" body={query.q ? "Try clearing the search." : "There are no articles yet."} />
+                  <EmptyState icon="search" title={t("articles.list.noMatch")} body={t(query.q ? "articles.seo.tryClearing" : "articles.seo.noArticles")} />
                 </Td>
               </tr>
             ) : (
@@ -116,18 +119,18 @@ export default function SeoListScreen({
                     </Link>
                   </Td>
                   <Td>
-                    <StatusPill status={toStatus(row.status)} />
+                    <StatusPill status={toStatus(row.status)} label={statusLabel(t, toStatus(row.status), true)} />
                   </Td>
                   <Td>
-                    <Vital ok={!!row.seoTitle} okLabel="Custom" missLabel="Headline" />
+                    <Vital ok={!!row.seoTitle} okLabel={t("articles.seo.custom")} missLabel={t("articles.seo.headline")} />
                   </Td>
                   <Td>
                     {/* An absent description is a WARN when there's no excerpt
                         either — Google then improvises from the body. */}
-                    <Vital ok={!!row.seoDescription} okLabel="Written" missLabel={row.hasExcerpt ? "Excerpt" : "None"} warn={!row.hasExcerpt} />
+                    <Vital ok={!!row.seoDescription} okLabel={t("articles.seo.written")} missLabel={row.hasExcerpt ? t("common.excerpt") : t("articles.seo.none")} warn={!row.hasExcerpt} />
                   </Td>
                   <Td>
-                    <Vital ok={!!row.focusKeyphrase} okLabel="Set" missLabel="—" />
+                    <Vital ok={!!row.focusKeyphrase} okLabel={t("articles.seo.set")} missLabel="—" />
                   </Td>
                   <Td>
                     <span className={css({ fontSize: "12.5px", whiteSpace: "nowrap" })} style={{ color: ac.muted }}>
@@ -140,13 +143,13 @@ export default function SeoListScreen({
           </tbody>
         </Table>
         <TableFooter>
-          <span>{total === 0 ? "No results" : `${start}–${end} of ${total.toLocaleString("en-US")}`}</span>
+          <span>{total === 0 ? t("articles.list.noResults") : t("articles.seo.range", { start, end, total: total.toLocaleString(intl) })}</span>
           <span className={css({ display: "flex", gap: "6px" })}>
             <Button size="sm" icon="chevronLeft" disabled={query.page <= 1} onClick={() => go({ page: query.page - 1 })}>
-              Previous
+              {t("articles.seo.previous")}
             </Button>
             <Button size="sm" iconRight="chevronRight" disabled={query.page >= totalPages} onClick={() => go({ page: query.page + 1 })}>
-              Next
+              {t("articles.seo.next")}
             </Button>
           </span>
         </TableFooter>

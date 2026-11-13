@@ -1,0 +1,49 @@
+/* QUIET SCROLLBARS across the whole admin (owner, 2026-11-10: first made for
+ * the article editor, then "can we have it everywhere, including the main
+ * scroll bar"). A thin rounded handle on a clear track: the `border` grey at
+ * rest, `faint` while the pointer is over that scroller. Behaviour is
+ * unchanged; only the look.
+ *
+ * Scoped with html:has([data-admin-root]) (the admin layout's wrapper), so it
+ * reaches the PAGE's own scrollbar (which belongs to <html>) and anything the
+ * admin portals to <body> (dialogs, menus), while the public site keeps the
+ * browser's default. Plain CSS, not Panda: Panda emits into @layer, and the
+ * scrollbar of the root element has to be set on <html> itself.
+ *
+ * Chrome / Edge / Firefox read the standard properties (scrollbar-color
+ * inherits, scrollbar-width does not, hence the `*`); Safari reads the
+ * ::-webkit-scrollbar rules instead. */
+html:has([data-admin-root]) {
+  scrollbar-color: var(--colors-admin-border-strong) transparent;
+}
+html:has([data-admin-root]),
+html:has([data-admin-root]) * {
+  scrollbar-width: thin;
+}
+html:has([data-admin-root]) body * {
+  scrollbar-color: var(--colors-admin-border) transparent;
+}
+html:has([data-admin-root]) body *:hover {
+  scrollbar-color: var(--colors-admin-faint) transparent;
+}
+html:has([data-admin-root]) ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html:has([data-admin-root]) ::-webkit-scrollbar-track,
+html:has([data-admin-root]) ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+html:has([data-admin-root]) ::-webkit-scrollbar-thumb {
+  background-color: var(--colors-admin-border);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+html:has([data-admin-root]) *:hover::-webkit-scrollbar-thumb {
+  background-color: var(--colors-admin-faint);
+}
+/* The page scrollbar is always in reach, so it rests one step darker. */
+html:has([data-admin-root])::-webkit-scrollbar-thumb {
+  background-color: var(--colors-admin-border-strong);
+}

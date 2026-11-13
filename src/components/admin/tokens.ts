@@ -19,11 +19,25 @@
 // Values are measured, not chosen by eye — see the panda.config.ts header for
 // what was validated (all-pairs CVD on the categorical hues, WCAG AA on every
 // text and status role, in BOTH themes).
+/** A font size for an inline `style` (or an SVG), following the person's text
+ *  text size like every css() fontSize does (panda.config.ts `utilities.fontSize`,
+ *  owner's pick 2026-11-12). css() px sizes need nothing; this is only for
+ *  sizes Panda never sees. */
+export const textPx = (n: number) => `calc(${n}px * var(--admin-text, 1))`;
+
 export const ac = {
   /* ---- surfaces ---- */
   canvas: "var(--colors-admin-canvas)",
   surface: "var(--colors-admin-surface)",
   surfaceHover: "var(--colors-admin-surface-hover)",
+  /** See-through gray fill (FB `fill`): pill tracks, gray buttons, row hover,
+   *  the sidebar's resting icon tile. Reads right on the ground AND a card. */
+  fill: "var(--colors-admin-fill)",
+  fillHover: "var(--colors-admin-fill-hover)",
+  /** The selected pill inside a switch track. */
+  thumb: "var(--colors-admin-thumb)",
+  /** Bar tracks (the thin rule under a ranked title). */
+  surface3: "var(--colors-admin-surface3)",
   /** Recessed: table header bands, segmented-control tracks, input fills. */
   surfaceSunken: "var(--colors-admin-surface-sunken)",
   rowLine: "var(--colors-admin-row-line)",
@@ -38,21 +52,17 @@ export const ac = {
    *  never use it for text a reader must be able to read comfortably. */
   faint: "var(--colors-admin-faint)",
 
-  /* ---- accent: TEAL — the complement of the AMS mark ----
-   *  The mark runs violet → crimson → gold, so teal is the one strong hue that
-   *  cannot be mistaken for brand chrome, and it stays clear of `warn` (amber)
-   *  and `danger` (red) so an action never reads as a warning. It replaced AMS
-   *  red, then Strapi violet, then a neutral/violet split.
-   *  Full reasoning and the measured steps: the accent block in panda.config.ts. */
+  /* ---- accent: BLUE — the AMS Facebook Tool's primary (2026-11-05) ----
+   *  One blue for actions, selection and links. Values and the two contrast
+   *  trade-offs: the admin block in panda.config.ts. */
   accent: "var(--colors-admin-accent)",
   accentHover: "var(--colors-admin-accent-hover)",
-  /** Text/icon colour ON an accent fill. Theme-aware: white on the light theme's
-   *  deep teal, near-black on the dark theme's brighter one. Never hardcode
-   *  white in its place — see the 13 buttons that had to be unpicked once. */
+  /** Text/icon colour ON an accent fill. White in both themes today (the FB
+   *  tool's primaryInk) — still read it from here rather than hardcoding
+   *  white, so a future fill change is one edit. */
   accentFg: "var(--colors-admin-accent-fg)",
-  /** A DEEPER teal than `accent` — as text, the fill value misses AA on
-   *  `surfaceSunken`. For clickable text; navigation, selection and avatars take
-   *  `text` on `accentTint`. */
+  /** A DEEPER blue than `accent` in light — as text, the fill value misses AA
+   *  on white. For clickable text. */
   accentText: "var(--colors-admin-accent-text)",
   accentTint: "var(--colors-admin-accent-tint)",
 
@@ -72,12 +82,19 @@ export const ac = {
   /** Categorical slot 1, and the only colour a single-series chart uses. */
   data: "var(--colors-admin-data)",
   dataSoft: "var(--colors-admin-data-soft)",
+  /** Stories-published bars under the pageviews line: quiet gray. */
+  bar: "var(--colors-admin-bar)",
+  barHover: "var(--colors-admin-bar-hover)",
+  barSoft: "var(--colors-admin-bar-soft)",
   cat2: "var(--colors-admin-cat2)",
   cat3: "var(--colors-admin-cat3)",
   cat4: "var(--colors-admin-cat4)",
 
   /* ---- chrome ---- */
   focus: "var(--colors-admin-focus)",
+  /** Dark in both themes: chart endpoint labels, toasts. */
+  toast: "var(--colors-admin-toast)",
+  toastInk: "var(--colors-admin-toast-ink)",
   overlay: "var(--colors-admin-overlay)",
 
   /** Diagonal-stripe fill for image placeholders where there is no real media. */
@@ -88,9 +105,57 @@ export const ac = {
 
   /** Elevation. Dark mode gets its own, deeper values — a 5%-black shadow is
    *  invisible on a near-black canvas. */
+  /** FB `card` — every white card. */
   shadowSm: "var(--shadows-admin-sm)",
+  /** FB `pop` — menus, popovers, dialogs. */
   shadowMd: "var(--shadows-admin-md)",
+  shadowCardHover: "var(--shadows-admin-card-hover)",
+  /** The selected pill in a switch. */
+  shadowThumb: "var(--shadows-admin-thumb)",
+  /** A white field on a white card: faint ring + shadow. */
+  shadowField: "var(--shadows-admin-field)",
+  /** The gradient tile's glow, a box-shadow (a `filter` until 2026-11-10,
+   *  which made the rounded corners look jagged). `none` in dark. */
+  tileGlow: "var(--shadows-admin-tile)",
 } as const;
+
+/* -------------------------------------------------------------------------- *
+ * Brand and motion — the same in both themes, so plain values.
+ * -------------------------------------------------------------------------- */
+
+/** The AMS Education light → deep blue gradient: the current page's sidebar tile
+ *  and the page header's tile. Same in light and dark. Both stops are taken
+ *  from the education favicon (src/app/icon.png): its light blue top-left
+ *  #1BA5ED and its deep blue bottom-right #1A36AE. */
+export const BRAND_GRADIENT = "linear-gradient(135deg, #1ba5ed 0%, #1a36ae 100%)";
+
+/** Motion, from the AMS Facebook Tool's panda tokens.
+ *
+ *  ⚠ RUNTIME ONLY — for inline `style={{ }}` and JS (the island's glide). Inside
+ *  `css({ })` write the Panda tokens instead: "token(durations.adminFast)",
+ *  "token(easings.adminOut)" (panda.config.ts). Panda reads css() at build time
+ *  and silently DROPS a value pieced together from these constants
+ *  (`${motion.out}`) — measured 2026-11-05: none of them reached the CSS.  Everything is short and
+ *  eases OUT (fast start, soft landing); nothing runs past 300ms. Reduced
+ *  motion: press-scale and pop-in sit behind `_motionSafe` at the call sites;
+ *  colour fades stay, they are not motion. */
+export const motion = {
+  /** The built-in CSS easings are too weak to feel intentional. */
+  out: "cubic-bezier(0.23, 1, 0.32, 1)",
+  press: "140ms",
+  fast: "150ms",
+  base: "200ms",
+  /** The island's drawer curve (iOS-like sheet, from Ionic): most of the travel
+   *  happens up front. Opening / pinning / narrowing run `panel` on it;
+   *  closing runs the faster `panelExit` on `out`. */
+  drawer: "cubic-bezier(0.32, 0.72, 0, 1)",
+  panel: "380ms",
+  panelExit: "260ms",
+} as const;
+
+/** The standard colour/background fade, for an inline `transition` value
+ *  (runtime only — see the warning on `motion`). */
+export const fade = `background-color ${motion.fast} ease, color ${motion.fast} ease, border-color ${motion.fast} ease, box-shadow ${motion.fast} ease, opacity ${motion.fast} ease`;
 
 /** The PUBLIC site's page background — deliberately NOT an `admin.*` token.
  *
@@ -99,10 +164,10 @@ export const ac = {
  *  background of its own, so a published article inherits `page.bg`: #ffffff
  *  in light, #0e0e12 in dark.
  *
- *  Why not `ac.surface`: the admin's surfaces are WARM (cream in light, a warm
- *  near-black in dark) while the public article sheet is neutral. Borrowing the
- *  admin token would preview every article on a ground no reader ever sees, and
- *  the whole point of the sheet is fidelity. Borrow the real token. */
+ *  Why not `ac.surface`: the admin's surface and the public article sheet only
+ *  match in light mode (#18181b vs #0e0e12 in dark). Borrowing the admin token
+ *  would preview every article on a ground no reader ever sees, and the whole
+ *  point of the sheet is fidelity. Borrow the real token. */
 export const publishedPageBg = "var(--colors-page-bg)";
 
 /** The four categorical slots, in fixed order. Assign by ENTITY and never
@@ -125,12 +190,12 @@ export function statusColors(s: Status): { fg: string; bg: string } {
     case "Scheduled":
       // The accent's informational tone: queued and on its way, neither a
       // warning nor "done". A missed schedule is the list's own warn badge.
-      return { fg: ac.data, bg: ac.dataSoft };
+      return { fg: ac.accentText, bg: ac.accentTint };
     case "Private":
       // Not a warning colour: private is a deliberate editorial state, not a
       // problem. Neutral reads as "restricted" without shouting.
-      return { fg: ac.sub, bg: ac.neutralTint };
+      return { fg: ac.sub, bg: ac.fill };
     default:
-      return { fg: ac.muted, bg: ac.neutralTint };
+      return { fg: ac.sub, bg: ac.fill };
   }
 }

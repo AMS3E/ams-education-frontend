@@ -22,8 +22,8 @@ export interface WpVideoSource {
 }
 
 /** Every video sampled across the site when this was written is a Vimeo link, but
- *  the admin has always offered editors "Vimeo, YouTube or a direct MP4 link"
- *  (ProgramDetailsForm), and MasVideos models a pasted embed besides. All four
+ *  the admin has always offered editors "Vimeo, YouTube or a direct MP4 link",
+ *  and MasVideos models a pasted embed besides. All four
  *  are handled; `null` means there is no playable video.
  *
  *  `vimeo` and `youtube` are separate kinds despite both being just an iframe

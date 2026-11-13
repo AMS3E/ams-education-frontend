@@ -7,9 +7,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import { css, cx } from "@/styled-system/css";
 import { ac, type Status } from "../tokens";
 import { Icon } from "../icons";
-import { Button, Checkbox, Input, Segmented, StatusPill, Textarea } from "../ui";
+import { Button, Checkbox, EmptyState, IconButton, fieldClass, Input, Segmented, StatusPill, Textarea, TextButton, Toast, RemovableChip, ReplaceStrip, PictureSlotEmpty, pictureSlotClass, iconButtonClass } from "../ui";
+import Dialog from "../Dialog";
+import { optionClass, popPanelClass } from "../Popover";
 import type { EditablePost, PostTemplate } from "@/lib/admin/post-edit";
-import { siteNowIso, isFutureSiteDate, isPastSiteDate, parseSiteDate, formatSiteIso, clampSiteDate, siteNowMinuteIso, formatSiteDateLong, MONTHS_LONG, type SiteDateParts } from "@/lib/admin/site-time";
+import { siteNowIso, isFutureSiteDate, isPastSiteDate, parseSiteDate, formatSiteIso, clampSiteDate, siteNowMinuteIso, type SiteDateParts } from "@/lib/admin/site-time";
 import type { CategoryNode } from "@/lib/admin/categories";
 import type { AuthorOption } from "@/lib/admin/users";
 import { suggestTemplate } from "@/lib/admin/article-template";
@@ -25,6 +27,9 @@ import LegacySiteChip, { startLegacyRefresh } from "../LegacySiteChip";
 import YoastMetabox from "../seo/YoastMetabox";
 import { type BodyEditorHandle } from "./BodyEditor";
 import EditorSkeleton from "./EditorSkeleton";
+import { useI18n, useT } from "../i18n";
+import type { MessageKey, Translate } from "@/lib/i18n";
+import { monthNames, siteDateLong, statusLabel } from "./article-i18n";
 
 // The real Gutenberg canvas — @wordpress/block-editor touches `document` at
 // module scope and is far too heavy for the server bundle, so it loads
@@ -35,8 +40,14 @@ const GutenbergEditor = dynamic(() => import("./GutenbergEditor"), {
   // empty 320px div: the top bar sat over a blank page with its status line
   // reading "Loaded". Now the canvas holds the editor's own shape and says
   // what it is waiting for.
-  loading: () => <EditorSkeleton note="Preparing the editor…" />,
+  loading: () => <EditorLoading />,
 });
+
+/** The bundle-wait skeleton, named so it can read the dashboard language. */
+function EditorLoading() {
+  const t = useT();
+  return <EditorSkeleton note={t("articles.loading.editor")} />;
+}
 
 // ---------------------------------------------------------------------------
 // Article editor, wired to WordPress. ONE screen: the document on the canvas,
@@ -93,18 +104,6 @@ const GutenbergEditor = dynamic(() => import("./GutenbergEditor"), {
 const metaLabel = css({ fontSize: "12.5px" });
 const rowBetween = css({ display: "flex", alignItems: "center", justifyContent: "space-between" });
 const noteText = css({ fontSize: "11.5px", lineHeight: 1.6 });
-/** A text action that sits under a control rather than beside it — Replace and
- *  Remove on the featured image. Not a `Button`: at 36px each, two of them
- *  under a thumbnail outweigh the thumbnail. */
-const linkBtn = css({
-  fontSize: "12px",
-  fontWeight: 500,
-  cursor: "pointer",
-  border: "none",
-  background: "transparent",
-  padding: 0,
-  _hover: { textDecoration: "underline" },
-});
 // The placeholder colour is written as a PANDA TOKEN (`admin.faint`), not as
 // `ac.faint`. MEASURED: with `ac.faint` — the raw string "var(--colors-admin-
 // faint)" — Panda put the class on the element and emitted NO RULE for it, so
@@ -124,21 +123,33 @@ function fromWpStatus(s: string): Status {
   return s === "publish" ? "Published" : s === "future" ? "Scheduled" : s === "pending" ? "Pending" : s === "private" ? "Private" : "Draft";
 }
 /** How a status reads in a sentence — nobody says an article is "Pending". */
-function statusWord(s: Status): string {
-  return s === "Pending" ? "Pending review" : s;
+function statusWord(t: Translate, s: Status): string {
+  return s === "Pending" ? t("articles.status.pendingReview") : statusLabel(t, s);
 }
 
 /** The statuses this admin can write, in wp-admin's order and with its own
  *  descriptions. Scheduled arrived in S57 (2026-09-16): WordPress's WP-Cron
  *  publishes on this server again, so the editor only has to set the date —
  *  see PostWrite.date for the one rule about when a date is sent. */
-const STATUS_OPTIONS: { value: Status; title: string; desc: string }[] = [
-  { value: "Draft", title: "Draft", desc: "Not ready to publish." },
-  { value: "Pending", title: "Pending review", desc: "Waiting for review before publishing." },
-  { value: "Private", title: "Private", desc: "Only visible to site admins and editors." },
-  { value: "Scheduled", title: "Scheduled", desc: "Publish automatically on a chosen date." },
-  { value: "Published", title: "Published", desc: "Visible to everyone." },
+const STATUS_OPTIONS: { value: Status; title: MessageKey; desc: MessageKey }[] = [
+  { value: "Draft", title: "status.draft", desc: "articles.status.draftDesc" },
+  { value: "Pending", title: "articles.status.pendingReview", desc: "articles.status.pendingDesc" },
+  { value: "Private", title: "status.private", desc: "articles.status.privateDesc" },
+  { value: "Scheduled", title: "status.scheduled", desc: "articles.status.scheduledDesc" },
+  { value: "Published", title: "status.published", desc: "articles.status.publishedDesc" },
 ];
+
+/** What the primary button does — see `primaryKind` in the editor. */
+type PrimaryKind = "submit" | "update" | "makePrivate" | "schedule" | "publish" | "switchToDraft" | "saveDraft";
+const PRIMARY_LABEL: Record<PrimaryKind, MessageKey> = {
+  submit: "articles.primary.submit",
+  update: "articles.primary.update",
+  makePrivate: "articles.primary.makePrivate",
+  schedule: "articles.primary.schedule",
+  publish: "action.publish",
+  switchToDraft: "articles.primary.switchToDraft",
+  saveDraft: "articles.save.saveDraft",
+};
 
 /** The date the editor opens with: null is WordPress's "Immediately" — a draft
  *  whose date still floats (re-stamped on every save, fixed at publish). The
@@ -224,12 +235,12 @@ function useClickAway(active: boolean, keep: RefObject<HTMLElement | null>[], on
 
 /** "Saved 3 minutes ago" — coarse on purpose: the reader wants "is it safe",
  *  not a stopwatch. */
-function agoLabel(at: number, now: number): string {
+function agoLabel(t: Translate, at: number, now: number): string {
   const mins = Math.max(0, Math.floor((now - at) / 60_000));
-  if (mins < 1) return "just now";
-  if (mins < 60) return mins === 1 ? "a minute ago" : `${mins} minutes ago`;
+  if (mins < 1) return t("articles.save.justNow");
+  if (mins < 60) return mins === 1 ? t("articles.save.minuteAgo") : t("articles.save.minutesAgo", { count: mins });
   const hours = Math.floor(mins / 60);
-  return hours === 1 ? "an hour ago" : `${hours} hours ago`;
+  return hours === 1 ? t("articles.save.hourAgo") : t("articles.save.hoursAgo", { count: hours });
 }
 
 /** Which sidebar sections are folded open. Publish is not among them — it has
@@ -261,6 +272,7 @@ export default function ArticleEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { t, locale } = useI18n();
   /** Whether anything reached WordPress during this visit — decides whether
    *  leaving must evict the client caches (see registerBody). */
   const savedThisVisitRef = useRef(false);
@@ -786,32 +798,33 @@ export default function ArticleEditor({
    *  WordPress's own margin (a minute) the save SCHEDULES; a scheduled post
    *  whose time has passed publishes on its next save, as in wp-admin. */
   const dateAhead = pubStatus === "Scheduled" && pubDate !== null && isFutureSiteDate(pubDate);
-  const primaryLabel =
+  const primaryKind: PrimaryKind =
     pubStatus === "Pending"
-      ? "Submit for review"
+      ? "submit"
       : pubStatus === "Private"
         ? savedStatus === "Private"
-          ? "Update"
-          : "Make private"
+          ? "update"
+          : "makePrivate"
         : pubStatus === "Scheduled"
           ? savedStatus === "Scheduled"
-            ? "Update"
+            ? "update"
             : dateAhead
-              ? "Schedule"
-              : "Publish"
+              ? "schedule"
+              : "publish"
           : pubStatus === "Draft"
             ? savedStatus === "Published" || savedStatus === "Scheduled"
-              ? "Switch to draft"
+              ? "switchToDraft"
               : savedStatus === "Pending" || savedStatus === "Private"
-                ? "Save draft"
-                : "Publish"
+                ? "saveDraft"
+                : "publish"
             : savedStatus === "Published"
-              ? "Update"
-              : "Publish";
+              ? "update"
+              : "publish";
+  const primaryLabel = t(PRIMARY_LABEL[primaryKind]);
   /** Pressing the primary takes the article LIVE, now or at its date — the
    *  pre-publish step. */
-  const primarySchedules = primaryLabel === "Schedule";
-  const primaryPublishes = primaryLabel === "Publish" || primarySchedules;
+  const primarySchedules = primaryKind === "schedule";
+  const primaryPublishes = primaryKind === "publish" || primarySchedules;
 
   /** A selection the writer has made but not yet saved. The top bar shows it as
    *  an arrow off the pill; the panel shows it as a line under the row. */
@@ -824,7 +837,7 @@ export default function ArticleEditor({
    *  appears in go away, so it gets a confirm step rather than one click. */
   const takesOffline = savedStatus === "Published" && pubStatus !== "Published";
   /** How the offline dialog names where the article is going. */
-  const offlineWord = statusWord(pubStatus).toLowerCase();
+  const offlineWord = statusWord(t, pubStatus).toLowerCase();
 
   const filteredCats = catSearch.trim()
     ? categories.filter((c) => c.name.includes(catSearch.trim()))
@@ -838,13 +851,13 @@ export default function ArticleEditor({
    *  it as "Default template" would make the control lie about the post. */
   const templateSuggestion = suggestTemplate(checkedIds, categories);
   const templateOptions = [
-    { label: "Default template", value: "" },
-    ...templates.map((t) => ({ label: t.name, value: t.file })),
-    ...(template && !templates.some((t) => t.file === template)
-      ? [{ label: `${template} (not in this theme)`, value: template }]
+    { label: t("articles.editor.defaultTemplate"), value: "" },
+    ...templates.map((tpl) => ({ label: tpl.name, value: tpl.file })),
+    ...(template && !templates.some((tpl) => tpl.file === template)
+      ? [{ label: t("articles.editor.notInTheme", { name: template }), value: template }]
       : []),
   ];
-  const templateLabel = templateOptions.find((o) => o.value === template)?.label ?? "Default template";
+  const templateLabel = templateOptions.find((o) => o.value === template)?.label ?? t("articles.editor.defaultTemplate");
 
   /* ---- Saving: one lane, two callers ---------------------------------- */
 
@@ -886,7 +899,7 @@ export default function ArticleEditor({
       categorySlugs: categories.filter((c) => checked[c.id]).map((c) => c.slug),
       // Omitted (not 0) while unknown — see the authorId state comment.
       ...(authorId > 0 ? { author: authorId } : {}),
-      tags: tags.map((t) => t.id),
+      tags: tags.map((tag) => tag.id),
       featuredMedia: featuredId,
       // A private post cannot also be password-protected in WordPress, so the
       // password is dropped rather than sent alongside — sending both makes
@@ -949,11 +962,9 @@ export default function ArticleEditor({
    *  anything else reads as WordPress being slow, which is what it is. */
   const noIdMessage = (kind: SaveKind): string => {
     const why = placeholderFailRef.current;
-    if (why?.expired) return "Not saved — your session has expired. Sign in again in another tab; autosave then resumes.";
-    if (why?.outdated) return "Not saved — the WordPress plugin is out of date: AMS Frontend API 1.23.0 adds the article placeholder.";
-    return kind === "manual"
-      ? "Couldn't reach WordPress to start the article. Please try again."
-      : "Not saved — WordPress did not answer in time; trying again in a minute.";
+    if (why?.expired) return t("articles.save.expired");
+    if (why?.outdated) return t("articles.save.outdated");
+    return kind === "manual" ? t("articles.save.cantStart") : t("articles.save.timeout");
   };
 
   /** The mount-time placeholder request, through the lane so a save queued
@@ -997,10 +1008,10 @@ export default function ArticleEditor({
           id === null
             ? noIdMessage(kind)
             : kind === "manual"
-              ? res?.error ?? "Save failed."
+              ? res?.error ?? t("articles.save.failed")
               : res?.expired
-                ? "Not saved — your session has expired. Sign in again in another tab; autosave then resumes."
-                : `Not saved — ${res?.error ?? "WordPress did not answer in time"}; trying again in a minute.`,
+                ? t("articles.save.expired")
+                : t("articles.save.timeout"),
       });
       return false;
     }
@@ -1098,7 +1109,7 @@ export default function ArticleEditor({
     if (!snap) return false; // the body has not registered yet
 
     if (!payload.title) {
-      setSaveMsg({ kind: "err", text: "Give the article a title first." });
+      setSaveMsg({ kind: "err", text: t("articles.save.needTitle") });
       return false;
     }
 
@@ -1106,7 +1117,7 @@ export default function ArticleEditor({
     // That creates /post-slug/ and defeats the newsroom's required
     // /category-slug/post-slug/ contract, so stop before anything is written.
     if (payload.categories.length === 0) {
-      setSaveMsg({ kind: "err", text: "Choose a category before saving — it becomes the first part of the article URL." });
+      setSaveMsg({ kind: "err", text: t("articles.save.needCategory") });
       return false;
     }
 
@@ -1127,7 +1138,7 @@ export default function ArticleEditor({
    *  2026-08-27: this, not a slug field inside the publish dialog — a second
    *  form popping up is exactly the kind of thing that confuses a writer.) */
   const promptForSlug = () => {
-    showToast("Add an English slug before publishing — it becomes the article's permanent URL. The Slug field is in the SEO panel under the article.");
+    showToast(t("articles.save.needSlug"));
     const el = document.getElementById("seo-slug");
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
     el?.focus({ preventScroll: true });
@@ -1186,7 +1197,7 @@ export default function ArticleEditor({
     const snap = snapshotData();
     if (!snap) return;
     if (!hasWriting(snap)) {
-      setSaveMsg({ kind: "err", text: "Write a title or some text first." });
+      setSaveMsg({ kind: "err", text: t("articles.save.needWriting") });
       return;
     }
     setSaveMsg(null);
@@ -1239,48 +1250,41 @@ export default function ArticleEditor({
             <button
               type="button"
               onClick={() => setPickerOpen(true)}
-              className={css({ display: "block", width: "100%", padding: 0, border: "none", background: "transparent", cursor: "pointer", position: "relative", borderRadius: "8px", overflow: "hidden", "&:hover [data-cover-hint]": { opacity: 1 } })}
+              aria-label={t("articles.editor.replaceImageAria")}
+              className={pictureSlotClass}
+              style={{ width: "100%", aspectRatio: "16 / 9", background: ac.surface3 }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element -- admin-only preview; next/image would need remotePatterns for the S3 host */}
-              <img
-                src={featuredThumb}
-                alt=""
-                className={css({ width: "100%", display: "block" })}
-                style={{ aspectRatio: "16 / 9", objectFit: "cover", background: ac.surfaceSunken }}
-              />
-              <span data-cover-hint className={css({ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "12.5px", fontWeight: 600, color: "#fff", opacity: 0, transition: "opacity .15s" })} style={{ background: ac.overlay }}>
-                Replace
-              </span>
+              <img src={featuredThumb} alt="" />
+              <ReplaceStrip />
             </button>
             <div className={css({ display: "flex", alignItems: "center", gap: "12px", marginTop: "9px" })}>
-              <button type="button" onClick={() => setPickerOpen(true)} className={linkBtn} style={{ color: ac.accentText }}>
-                Replace
-              </button>
+              <TextButton size="sm" onClick={() => setPickerOpen(true)}>
+                {t("articles.editor.replace")}
+              </TextButton>
               {/* There was NO way to clear a featured image before — the cover
                   could only ever be swapped, so an article that should run
                   without one had to be fixed in wp-admin. */}
-              <button
-                type="button"
+              <TextButton
+                tone="muted"
+                size="sm"
                 onClick={() => {
                   setFeaturedId(0);
                   setFeaturedThumb("");
                 }}
-                className={linkBtn}
-                style={{ color: ac.muted }}
               >
-                Remove
-              </button>
+                {t("action.remove")}
+              </TextButton>
             </div>
           </>
         ) : (
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className={css({ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "7px", width: "100%", paddingY: "24px", borderRadius: "8px", cursor: "pointer", background: "transparent", transition: "border-color .12s, color .12s", _hover: { borderColor: ac.borderStrong, color: ac.text } })}
-            style={{ border: `1.5px dashed ${ac.borderStrong}`, color: ac.faint }}
+            className={pictureSlotClass}
+            style={{ width: "100%", aspectRatio: "16 / 9", background: ac.fill }}
           >
-            <Icon name="media" size={17} strokeWidth={1.7} />
-            <span className={css({ fontSize: "12.5px" })}>Set a featured image</span>
+            <PictureSlotEmpty label={t("articles.editor.setImage")} />
           </button>
         )}
       </div>
@@ -1302,14 +1306,14 @@ export default function ArticleEditor({
             publishing it (saving again publishes). */}
         <div ref={statusRowRef}>
         <SummaryRow
-          label="Status"
+          label={t("articles.list.status")}
           value={
             (pubStatus === "Pending"
-              ? "Pending review"
+              ? t("articles.status.pendingReview")
               : pubStatus === "Scheduled"
-                ? (savedStatus === "Scheduled" && pubDate !== null && isPastSiteDate(pubDate) ? "Missed schedule" : "Scheduled") +
-                  (pubDate ? ` · ${formatSiteDateLong(pubDate)}` : "")
-                : pubStatus) + (passwordProtected ? " · password protected" : "")
+                ? (savedStatus === "Scheduled" && pubDate !== null && isPastSiteDate(pubDate) ? t("articles.list.missedSchedule") : t("status.scheduled")) +
+                  (pubDate ? ` · ${siteDateLong(locale, pubDate)}` : "")
+                : statusLabel(t, pubStatus)) + (passwordProtected ? ` · ${t("articles.status.passwordProtected")}` : "")
           }
           expanded={statusOpen}
           onClick={() => setStatusOpen((v) => !v)}
@@ -1320,7 +1324,7 @@ export default function ArticleEditor({
             most of a screen apart. This line is what connects them. */}
         {statusChanged || dateChanged ? (
           <p className={cx(noteText, css({ margin: "2px 4px 0" }))} style={{ color: ac.muted }}>
-            Not saved yet — press <strong style={{ color: ac.text, fontWeight: 600 }}>{primaryLabel}</strong> to apply it.
+            {t("articles.status.notSavedPre")} <strong style={{ color: ac.text, fontWeight: 600 }}>{primaryLabel}</strong> {t("articles.status.notSavedPost")}
           </p>
         ) : null}
 
@@ -1334,8 +1338,8 @@ export default function ArticleEditor({
           <div className={css({ position: "relative" })}>
             <div ref={authorRowRef}>
             <SummaryRow
-              label="Author"
-              value={authorName || "Select author"}
+              label={t("common.author")}
+              value={authorName || t("articles.editor.selectAuthor")}
               muted={!authorName}
               expanded={authorOpen}
               onClick={() => setAuthorOpen((v) => !v)}
@@ -1364,7 +1368,7 @@ export default function ArticleEditor({
             and a fold with a single control in it is a fold that is always
             either noise or in the way. */}
         <div className={cx(rowBetween, css({ gap: "14px" }))} style={{ minHeight: 32 }}>
-          <span className={metaLabel} style={{ color: ac.muted, flex: "none" }}>Template</span>
+          <span className={metaLabel} style={{ color: ac.muted, flex: "none" }}>{t("articles.editor.template")}</span>
           <Dropdown
             variant="link"
             label={shortTemplateName(templateLabel)}
@@ -1394,21 +1398,12 @@ export default function ArticleEditor({
             <div
               ref={statusPopRef}
               role="dialog"
-              aria-label="Status & visibility"
-              className={css({ position: "absolute", top: "42px", left: "12px", right: "12px", zIndex: 30, borderRadius: "12px", padding: "12px 8px 10px" })}
-              style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}
+              aria-label={t("articles.status.visibility")}
+              className={cx(popPanelClass, css({ position: "absolute", top: "42px", left: "12px", right: "12px", zIndex: 30, padding: "12px 8px 10px" }))}
             >
               <div className={css({ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px 6px 8px" })}>
-                <span className={css({ fontSize: "13px", fontWeight: 600 })}>Status &amp; visibility</span>
-                <button
-                  type="button"
-                  onClick={() => setStatusOpen(false)}
-                  aria-label="Close"
-                  className={css({ width: "24px", height: "24px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", flex: "none", _hover: { background: ac.surfaceHover } })}
-                  style={{ color: ac.muted }}
-                >
-                  <Icon name="x" size={12} strokeWidth={2.2} />
-                </button>
+                <span className={css({ fontSize: "13px", fontWeight: 600 })}>{t("articles.status.visibility")}</span>
+                <IconButton name="x" label={t("action.close")} size="sm" onClick={() => setStatusOpen(false)} />
               </div>
 
               {/* Choosing a status keeps the popover open, as wp-admin does —
@@ -1417,8 +1412,8 @@ export default function ArticleEditor({
               {STATUS_OPTIONS.map((o) => (
                 <RadioRow
                   key={o.value}
-                  title={o.title}
-                  desc={o.desc}
+                  title={t(o.title)}
+                  desc={t(o.desc)}
                   checked={pubStatus === o.value}
                   onSelect={() => {
                     setPubStatus(o.value);
@@ -1447,12 +1442,12 @@ export default function ArticleEditor({
                 <>
                   <div className={css({ height: "1px", marginY: "8px" })} style={{ background: ac.rowLine }} />
                   <p className={cx(noteText, css({ padding: "0 8px 2px", fontWeight: 600 }))} style={{ color: ac.text }}>
-                    Publish
+                    {t("action.publish")}
                   </p>
                   <DateFields value={pubDate ?? siteNowMinuteIso()} onChange={setPubDate} />
                   {pubDate !== null && !dateAhead ? (
                     <p className={cx(noteText, css({ padding: "2px 8px 4px" }))} style={{ color: ac.warn }}>
-                      This time has already passed — saving publishes the article straight away.
+                      {t("articles.status.timePassed")}
                     </p>
                   ) : null}
                 </>
@@ -1461,8 +1456,8 @@ export default function ArticleEditor({
               <div className={css({ height: "1px", marginY: "8px" })} style={{ background: ac.rowLine }} />
 
               <CheckRow
-                title="Password protected"
-                desc="Only visible to those who know the password. A private post cannot carry one."
+                title={t("articles.status.password")}
+                desc={t("articles.status.passwordDesc")}
                 checked={pwOpen && pubStatus !== "Private"}
                 disabled={pubStatus === "Private"}
                 onChange={(v) => {
@@ -1472,13 +1467,13 @@ export default function ArticleEditor({
               />
               {pwOpen && pubStatus !== "Private" ? (
                 <div className={css({ padding: "2px 8px 8px 34px" })}>
-                  <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter a password…" />
+                  <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("articles.status.passwordPlaceholder")} />
                 </div>
               ) : null}
 
               <CheckRow
-                title="Sticky"
-                desc="Stick to the top of WordPress's own archives."
+                title={t("articles.status.sticky")}
+                desc={t("articles.status.stickyDesc")}
                 checked={sticky && !passwordProtected}
                 disabled={passwordProtected}
                 onChange={setSticky}
@@ -1488,7 +1483,7 @@ export default function ArticleEditor({
                 // a rejected write loses every other edit in the same save — so
                 // say it here rather than let the save 400.
                 <p className={cx(noteText, css({ padding: "0 8px 6px 34px" }))} style={{ color: ac.faint }}>
-                  WordPress won&rsquo;t allow a sticky post to have a password — sticky is off while one is set.
+                  {t("articles.status.stickyNote")}
                 </p>
               ) : null}
             </div>
@@ -1497,7 +1492,7 @@ export default function ArticleEditor({
       </div>
 
       <Section
-        title="Categories"
+        title={t("common.categories")}
         badge={<Count n={selectedCount} />}
         open={openSections.categories}
         onToggle={() => toggleSection("categories")}
@@ -1507,7 +1502,7 @@ export default function ArticleEditor({
           <Input
             value={catSearch}
             onChange={(e) => setCatSearch(e.target.value)}
-            placeholder={`Filter ${categories.length} categories…`}
+            placeholder={t("articles.editor.filterCats", { count: categories.length })}
             // Inline, not a class: `controlBase` sets the `padding` shorthand,
             // and which of two atomic rules wins is Panda's sort order, not
             // ours. An inline style is simply not in that argument.
@@ -1521,7 +1516,7 @@ export default function ArticleEditor({
         <div className={css({ maxHeight: "264px", overflowY: "auto", marginX: "-6px", paddingX: "6px" })}>
           {filteredCats && filteredCats.length === 0 ? (
             <div className={css({ fontSize: "12.5px", padding: "8px 2px" })} style={{ color: ac.muted }}>
-              No categories match “{catSearch}”.
+              {t("articles.editor.noCatsMatch", { q: catSearch })}
             </div>
           ) : (
             (filteredCats ?? categories).map((c) => (
@@ -1537,18 +1532,13 @@ export default function ArticleEditor({
             ))
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setCatDialogOpen(true)}
-          className={linkBtn}
-          style={{ color: ac.accentText, marginTop: "10px" }}
-        >
-          Show all {categories.length} categories
-        </button>
+        <TextButton size="sm" onClick={() => setCatDialogOpen(true)} className={css({ marginTop: "10px" })}>
+          {t("articles.editor.showAllCats", { count: categories.length })}
+        </TextButton>
       </Section>
 
       <Section
-        title="Tags"
+        title={t("common.tags")}
         badge={<Count n={tags.length} />}
         open={openSections.tags}
         onToggle={() => toggleSection("tags")}
@@ -1557,7 +1547,7 @@ export default function ArticleEditor({
       </Section>
 
       <Section
-        title="Excerpt"
+        title={t("common.excerpt")}
         badge={<Counter len={excerpt.length} max={160} />}
         open={openSections.excerpt}
         onToggle={() => toggleSection("excerpt")}
@@ -1566,10 +1556,10 @@ export default function ArticleEditor({
           value={excerpt}
           onChange={(e) => setExcerpt(e.target.value)}
           rows={4}
-          placeholder="A sentence or two…"
+          placeholder={t("articles.editor.excerptPlaceholder")}
         />
         <p className={css({ fontSize: "11.5px", lineHeight: 1.6, marginTop: "8px" })} style={{ color: ac.faint }}>
-          Shown on listing cards, and used as the search-result description when the SEO panel under the article has none. Leave it blank and WordPress cuts the first ~55 words of the body, usually mid-sentence.
+          {t("articles.editor.excerptHelp")}
         </p>
       </Section>
 
@@ -1580,22 +1570,28 @@ export default function ArticleEditor({
   );
 
   return (
-    <div className={css({ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 })}>
-      {/* ---- Top bar --------------------------------------------------- */}
+    // The editor is one big form: its buttons take the form look (radius 6).
+    <div data-form className={css({ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 })}>
+      {/* ---- Top bar --------------------------------------------------- *
+          The TOP HALF of one floating card (2026-11-10): the band under it
+          (GutenbergEditor) is the bottom half. The sticky wrapper carries the
+          16px of grey above the card, so text scrolling up never shows
+          through that gap. Positions and contents are unchanged. */}
+      <div className={css({ position: "sticky", top: 0, zIndex: 30, paddingTop: "16px", flex: "none" })} style={{ background: ac.canvas }}>
       <div
-        className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "0 20px", height: "56px", flex: "none", position: "sticky", top: 0, zIndex: 30 })}
-        style={{ background: ac.surface, borderBottom: `1px solid ${ac.border}` }}
+        className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "0 20px", height: "56px" })}
+        style={{ background: ac.surface, borderBottom: `1px solid ${ac.rowLine}`, borderRadius: "16px 16px 0 0", boxShadow: ac.shadowSm }}
       >
-        <Link href="/admin/articles" className={css({ width: "32px", height: "32px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flex: "none", _hover: { background: ac.surfaceHover } })} style={{ color: ac.muted }}>
-          <Icon name="back" size={16} strokeWidth={1.8} />
+        <Link href="/admin/articles" aria-label={t("articles.editor.back")} title={t("articles.editor.back")} className={iconButtonClass("ghost", "md")}>
+          <Icon name="back" size={16} strokeWidth={1.9} />
         </Link>
         {/* The pill is the SAVED status — the truth about the public site. An
             unsaved selection shows as an arrow beside it, never by rewriting
             the pill, which is what made it lie about live articles. */}
-        <StatusPill status={savedStatus ?? pubStatus} />
+        <StatusPill status={savedStatus ?? pubStatus} label={statusLabel(t, savedStatus ?? pubStatus, true)} />
         {statusChanged ? (
           <span className={css({ fontSize: "12.5px", whiteSpace: "nowrap", flex: "none" })} style={{ color: ac.muted }}>
-            &rarr; {statusWord(pubStatus)}
+            &rarr; {statusWord(t, pubStatus)}
           </span>
         ) : null}
         {/* The readout — the whole autosave UI, on purpose: "Unsaved changes"
@@ -1603,20 +1599,20 @@ export default function ArticleEditor({
             from Docs. Nothing to decide, nothing to restore. */}
         <span className={css({ fontSize: "12.5px", whiteSpace: "nowrap" })} style={{ color: saveMsg?.kind === "err" ? ac.danger : ac.faint }}>
           {saving || autosaving
-            ? "Saving…"
+            ? t("status.saving")
             : saveMsg
               ? saveMsg.text
               : !editorReady
-                ? "Preparing the editor…"
+                ? t("articles.loading.editor")
                 : dirtyShown
                   ? autosaveEligible()
-                    ? "Unsaved changes · autosaves every minute"
-                    : "Unsaved changes"
+                    ? t("articles.save.unsavedAuto")
+                    : t("articles.save.unsaved")
                   : savedAt
-                    ? `Saved ${agoLabel(savedAt, now)}`
+                    ? t("articles.save.savedAgo", { ago: agoLabel(t, savedAt, now) })
                     : isCreate
-                      ? "New article"
-                      : "Loaded"}
+                      ? t("action.newArticle")
+                      : t("articles.save.loaded")}
         </span>
         <LegacySiteChip postId={postId ?? undefined} />
 
@@ -1628,25 +1624,14 @@ export default function ArticleEditor({
             beside Publish — and ONE once it is. See `primaryLabel` for why the
             secondary must never exist on a live article. */}
         {showSaveDraft ? (
-          <button
-            type="button"
-            disabled={saving || autosaving || saveDraftIdle}
-            onClick={saveDraftNow}
-            className={css({ height: "34px", padding: "0 14px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", flex: "none", whiteSpace: "nowrap", transition: "background .12s", _hover: { background: ac.surfaceHover } })}
-            style={{ background: "transparent", border: `1px solid ${ac.border}`, color: ac.text, opacity: saving || autosaving || saveDraftIdle ? 0.6 : 1, cursor: saveDraftIdle ? "default" : undefined }}
-          >
-            {autosaving ? "Saving…" : saveDraftIdle ? "Saved" : "Save draft"}
-          </button>
+          <Button variant="secondary" disabled={saving || autosaving || saveDraftIdle} onClick={saveDraftNow} className={css({ flex: "none" })}>
+            {autosaving ? t("status.saving") : saveDraftIdle ? t("status.saved") : t("articles.save.saveDraft")}
+          </Button>
         ) : null}
-        <button
-          type="button"
-          disabled={saving}
-          onClick={onPrimary}
-          className={css({ height: "34px", padding: "0 18px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", border: "none", color: "var(--colors-admin-accent-fg)", flex: "none", whiteSpace: "nowrap", transition: "background .12s", _hover: { background: ac.accentHover } })}
-          style={{ background: ac.accent, opacity: saving ? 0.7 : 1 }}
-        >
+        <Button variant="primary" disabled={saving} onClick={onPrimary} className={css({ flex: "none" })}>
           {primaryLabel}
-        </button>
+        </Button>
+      </div>
       </div>
 
       {/* The media dialog is `position: fixed`, so it is rendered HERE rather
@@ -1665,24 +1650,7 @@ export default function ArticleEditor({
       ) : null}
 
       {/* The blocking-warning snackbar. role="alert" so it is announced. */}
-      {toast ? (
-        <div
-          role="alert"
-          className={css({ position: "fixed", bottom: "24px", left: "50%", transform: "translateX(-50%)", zIndex: 1000060, display: "flex", alignItems: "center", gap: "12px", maxWidth: "520px", padding: "12px 14px 12px 16px", borderRadius: "10px", fontSize: "13px", lineHeight: 1.5 })}
-          style={{ background: ac.surface, border: `1px solid ${ac.border}`, borderLeft: `3px solid ${ac.warn}`, boxShadow: ac.shadowMd, color: ac.text }}
-        >
-          {toast}
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss"
-            className={css({ width: "24px", height: "24px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", flex: "none", _hover: { background: ac.surfaceHover } })}
-            style={{ color: ac.muted }}
-          >
-            <Icon name="x" size={12} strokeWidth={2.2} />
-          </button>
-        </div>
-      ) : null}
+      {toast ? <Toast onDismiss={() => setToast(null)}>{toast}</Toast> : null}
 
       {/* Going Published -> anything else. Rendered here with the other
           overlays, not in the sidebar that set the status. */}
@@ -1690,28 +1658,27 @@ export default function ArticleEditor({
         <ConfirmDialog
           title={
             pubStatus === "Private"
-              ? "Make this live article private?"
+              ? t("articles.confirm.makePrivate")
               : pubStatus === "Scheduled"
-                ? "Reschedule this live article?"
-                : "Take this article off the site?"
+                ? t("articles.confirm.reschedule")
+                : t("articles.confirm.takeOffline")
           }
           confirmLabel={primaryLabel}
-          busyLabel="Saving…"
+          busyLabel={t("status.saving")}
           busy={saving}
           error={saveMsg?.kind === "err" ? saveMsg.text : null}
           onConfirm={() => void applyOffline()}
           onCancel={() => setConfirmOffline(false)}
         >
-          This article is published. Saving it as{" "}
-          <strong style={{ color: ac.text, fontWeight: 600 }}>{offlineWord}</strong> takes the public page down and drops
-          it out of every listing it appears in
+          {t("articles.confirm.offlineA")}{" "}
+          <strong style={{ color: ac.text, fontWeight: 600 }}>{offlineWord}</strong> {t("articles.confirm.offlineB")}
           {pubStatus === "Scheduled" && pubDate ? (
             <>
               {" "}
-              until <strong style={{ color: ac.text, fontWeight: 600 }}>{formatSiteDateLong(pubDate)}</strong>
+              {t("articles.confirm.offlineUntil")} <strong style={{ color: ac.text, fontWeight: 600 }}>{siteDateLong(locale, pubDate)}</strong>
             </>
           ) : null}
-          . Nothing is deleted &mdash; publishing it again restores it at the same URL.
+          {t("articles.confirm.offlineC")}
         </ConfirmDialog>
       ) : null}
 
@@ -1721,9 +1688,9 @@ export default function ArticleEditor({
           nothing left to fill in here. */}
       {confirmPublish ? (
         <ConfirmDialog
-          title={primarySchedules ? "Ready to schedule?" : "Ready to publish?"}
-          confirmLabel={primarySchedules ? "Schedule" : "Publish"}
-          busyLabel={primarySchedules ? "Scheduling…" : "Publishing…"}
+          title={t(primarySchedules ? "articles.confirm.readySchedule" : "articles.confirm.readyPublish")}
+          confirmLabel={t(primarySchedules ? "articles.primary.schedule" : "action.publish")}
+          busyLabel={t(primarySchedules ? "articles.primary.scheduling" : "articles.primary.publishing")}
           tone="default"
           busy={saving}
           error={saveMsg?.kind === "err" ? saveMsg.text : null}
@@ -1734,8 +1701,8 @@ export default function ArticleEditor({
               publish question stays bare (owner's call, 2026-08-27). */}
           {primarySchedules && pubDate ? (
             <>
-              It goes live on <strong style={{ color: ac.text, fontWeight: 600 }}>{formatSiteDateLong(pubDate)}</strong>{" "}
-              (Phnom Penh time). WordPress publishes it on its own; you can close the editor.
+              {t("articles.confirm.goesLiveA")} <strong style={{ color: ac.text, fontWeight: 600 }}>{siteDateLong(locale, pubDate)}</strong>{" "}
+              {t("articles.confirm.goesLiveB")}
             </>
           ) : null}
         </ConfirmDialog>
@@ -1743,7 +1710,7 @@ export default function ArticleEditor({
 
       {pickerOpen ? (
         <MediaPicker
-          title="Featured image"
+          title={t("common.featuredImage")}
           onClose={() => setPickerOpen(false)}
           onPick={(m) => {
             setFeaturedId(m.id);
@@ -1794,7 +1761,7 @@ export default function ArticleEditor({
               ref={attachTitle}
               contentEditable
               suppressContentEditableWarning
-              data-placeholder="Article title"
+              data-placeholder={t("articles.editor.titlePlaceholder")}
               // Focus fill is SUNKEN, not `surface`: the title sits on the
               // document sheet, which is #FFFFFF in light mode — so a white
               // fill was a no-op there and the focus state lost half its
@@ -1802,7 +1769,7 @@ export default function ArticleEditor({
               // No top margin: the cover moved to the sidebar, so the headline
               // is the first thing on the page and the sheet's own 32px padding
               // is the whole of the top rhythm. Any margin here stacks on that.
-              className={cx(editablePlaceholder, css({ fontSize: "32px", fontWeight: 600, lineHeight: 1.55, letterSpacing: "-0.01em", padding: "6px 12px", marginX: "-12px", borderRadius: "8px", cursor: "text", _focus: { outline: "none", background: ac.surfaceSunken, boxShadow: `inset 0 0 0 1px ${ac.border}` } }))}
+              className={cx(editablePlaceholder, css({ fontSize: "32px", fontWeight: 600, lineHeight: 1.55, letterSpacing: "-0.01em", "[lang=km] &": { letterSpacing: 0 }, padding: "6px 12px", marginX: "-12px", borderRadius: "8px", cursor: "text", _focus: { outline: "none", background: ac.surfaceSunken, boxShadow: `inset 0 0 0 1px ${ac.border}` } }))}
             />
 
             {/* The article's categories, as a readout. Editing them is the
@@ -1899,6 +1866,7 @@ function Count({ n }: { n: number }) {
 // It renders bare, with no card or heading of its own: the sidebar Section that
 // wraps it supplies both, and carries the count in its header.
 function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOption[]) => void }) {
+  const t = useT();
   const [input, setInput] = useState("");
   const [options, setOptions] = useState<TagOption[]>([]);
   const [searching, setSearching] = useState(false);
@@ -1906,13 +1874,13 @@ function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOp
   const [error, setError] = useState<string | null>(null);
 
   const q = input.trim();
-  const has = (id: number) => tags.some((t) => t.id === id);
+  const has = (id: number) => tags.some((tag) => tag.id === id);
 
   // State updates only inside the timer callback, never synchronously in the
   // effect body (react-hooks/set-state-in-effect).
   useEffect(() => {
     let stale = false;
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       if (!q) {
         setOptions([]);
         setSearching(false);
@@ -1927,12 +1895,12 @@ function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOp
     }, q ? 300 : 0);
     return () => {
       stale = true;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [q]);
 
-  const add = (t: TagOption) => {
-    if (!has(t.id)) onChange([...tags, t]);
+  const add = (tag: TagOption) => {
+    if (!has(tag.id)) onChange([...tags, tag]);
     setInput("");
     setOptions([]);
   };
@@ -1945,7 +1913,7 @@ function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOp
     setCreating(false);
     if (!res.ok || !res.id) {
       // WP answers "term exists" for an exact duplicate — surface whatever it said.
-      setError(res.error ?? "Couldn't create the tag.");
+      setError(res.error ?? t("articles.tags.createFailed"));
       return;
     }
     add({ id: res.id, name: q });
@@ -1957,30 +1925,25 @@ function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOp
     <>
       {tags.length ? (
         <div className={css({ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" })}>
-          {tags.map((t) => (
-            <span key={t.id} className={css({ height: "26px", padding: "0 5px 0 10px", display: "flex", alignItems: "center", gap: "5px", borderRadius: "99px", fontSize: "12px", maxWidth: "100%" })} style={{ background: ac.surfaceSunken, color: ac.text }}>
-              <span className={css({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })}>{t.name}</span>
-              <button type="button" onClick={() => onChange(tags.filter((x) => x.id !== t.id))} aria-label={`Remove tag ${t.name}`} className={css({ width: "16px", height: "16px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", flex: "none", _hover: { background: ac.border } })} style={{ color: ac.muted }}>
-                <Icon name="x" size={9} strokeWidth={2.5} />
-              </button>
-            </span>
+          {tags.map((tag) => (
+            <RemovableChip key={tag.id} onRemove={() => onChange(tags.filter((x) => x.id !== tag.id))} removeLabel={t("articles.tags.removeAria", { name: tag.name })}>
+              {tag.name}
+            </RemovableChip>
           ))}
         </div>
       ) : null}
 
       <div className={css({ position: "relative" })}>
-        <Icon name="search" size={13} style={{ position: "absolute", left: 12, top: 11, color: ac.faint, pointerEvents: "none" }} />
-        <Input
+        <SearchInput
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onValueChange={setInput}
           onKeyDown={(e) => {
             if (e.key !== "Enter") return;
             e.preventDefault();
             if (exactMatch) add(exactMatch);
             else void createAndAdd();
           }}
-          placeholder="Search, or type a new one…"
-          style={{ paddingLeft: 34 }}
+          placeholder={t("articles.tags.searchPlaceholder")}
         />
 
         {q ? (
@@ -1988,21 +1951,21 @@ function TagsEditor({ tags, onChange }: { tags: TagOption[]; onChange: (t: TagOp
           // sidebar's own scroller, so anything taller than the space below it
           // has to be scrolled to twice — once for the sidebar, once for the
           // menu.
-          <div className={css({ position: "absolute", top: "40px", left: 0, right: 0, zIndex: 20, borderRadius: "10px", overflow: "hidden", maxHeight: "200px", overflowY: "auto" })} style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}>
+          <div className={cx(popPanelClass, css({ position: "absolute", top: "42px", left: 0, right: 0, zIndex: 20, maxHeight: "200px", overflowY: "auto" }))}>
             {options
               .filter((o) => !has(o.id))
               .map((o) => (
-                <button key={o.id} type="button" onClick={() => add(o)} className={css({ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", fontSize: "13px", cursor: "pointer", border: "none", background: "transparent", _hover: { background: ac.surfaceHover } })}>
+                <button key={o.id} type="button" onClick={() => add(o)} className={optionClass}>
                   {o.name}
                 </button>
               ))}
             {!exactMatch ? (
-              <button type="button" disabled={creating} onClick={() => void createAndAdd()} className={css({ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", fontSize: "13px", cursor: "pointer", border: "none", background: "transparent", fontWeight: 600, _hover: { background: ac.surfaceHover } })} style={{ color: ac.accentText, borderTop: options.length ? `1px solid ${ac.rowLine}` : "none" }}>
-                {creating ? "Creating…" : `Create “${q}”`}
+              <button type="button" disabled={creating} onClick={() => void createAndAdd()} className={optionClass} style={{ fontWeight: 600, color: ac.accentText }}>
+                {creating ? t("articles.tags.creating") : t("articles.tags.create", { q })}
               </button>
             ) : null}
             {searching && options.length === 0 ? (
-              <div className={css({ padding: "8px 12px", fontSize: "12.5px" })} style={{ color: ac.faint }}>Searching…</div>
+              <div className={css({ padding: "8px 10px", fontSize: "13px" })} style={{ color: ac.muted }}>{t("articles.tags.searching")}</div>
             ) : null}
           </div>
         ) : null}
@@ -2038,6 +2001,7 @@ function CategoriesDialog({
   onToggle: (id: number) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [q, setQ] = useState("");
   const filtered = q.trim() ? categories.filter((c) => c.name.includes(q.trim())) : null;
   const selectedCount = categories.filter((c) => checked[c.id]).length;
@@ -2058,43 +2022,29 @@ function CategoriesDialog({
   const families = groups.filter((g) => g.children.length > 0).sort((a, b) => familyCount(b) - familyCount(a));
 
   return (
-    <div
-      className={css({ position: "fixed", inset: 0, zIndex: 1000050, display: "flex", alignItems: "center", justifyContent: "center", padding: "32px" })}
-      style={{ background: ac.overlay }}
-      onClick={onClose}
+    <Dialog
+      title={t("articles.editor.allCats")}
+      layer="top"
+      width={780}
+      onClose={onClose}
+      footer={
+        <>
+          <span className={css({ fontSize: "13px", flex: 1 })} style={{ color: selectedCount ? ac.accentText : ac.muted }}>
+            {t("articles.editor.selected", { count: selectedCount })}
+          </span>
+          <Button variant="primary" onClick={onClose}>
+            {t("articles.editor.done")}
+          </Button>
+        </>
+      }
     >
-      <div
-        role="dialog"
-        aria-label="All categories"
-        onClick={(e) => e.stopPropagation()}
-        className={css({ width: "min(780px, 100%)", maxHeight: "min(620px, 100%)", display: "flex", flexDirection: "column", borderRadius: "14px", overflow: "hidden" })}
-        style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}
-      >
-        <div className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "14px 18px", flex: "none" })} style={{ borderBottom: `1px solid ${ac.border}` }}>
-          <span className={css({ fontSize: "14px", fontWeight: 600, whiteSpace: "nowrap" })}>All categories</span>
-          <div className={css({ position: "relative", flex: 1, maxWidth: "300px" })}>
-            <Icon name="search" size={13} style={{ position: "absolute", left: 12, top: 11, color: ac.faint, pointerEvents: "none" }} />
-            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter…" style={{ paddingLeft: 34 }} />
-          </div>
-          <div className={css({ flex: 1 })} />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className={css({ width: "28px", height: "28px", borderRadius: "7px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", flex: "none", _hover: { background: ac.surfaceHover } })}
-            style={{ color: ac.muted }}
-          >
-            <Icon name="x" size={14} strokeWidth={2.2} />
-          </button>
-        </div>
-
-        <div className={css({ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 18px" })}>
+      <div className={css({ maxWidth: "320px", marginBottom: "16px" })}>
+        <SearchInput autoFocus placeholder={t("articles.editor.filterCatsShort")} value={q} onValueChange={setQ} />
+      </div>
           {filtered ? (
             // A filtered list is matches, not families — flat rows, like the rail.
             filtered.length === 0 ? (
-              <div className={css({ fontSize: "13px", padding: "24px 0", textAlign: "center" })} style={{ color: ac.muted }}>
-                No categories match “{q}”.
-              </div>
+              <EmptyState icon="search" title={t("articles.editor.noCats")} body={t("articles.editor.nothingCalled", { q: q.trim() })} />
             ) : (
               <div className={css({ maxWidth: "340px" })}>
                 {filtered.map((c) => (
@@ -2123,8 +2073,8 @@ function CategoriesDialog({
               ))}
               {standalone.length ? (
                 <CatBlock>
-                  <div className={css({ fontSize: "11px", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", padding: "8px 14px" })} style={{ color: ac.muted, background: ac.surfaceSunken, borderBottom: `1px solid ${ac.rowLine}` }}>
-                    No subcategories
+                  <div className={css({ fontSize: "13px", fontWeight: 600, padding: "8px 14px" })} style={{ color: ac.sub, background: ac.surfaceSunken, borderBottom: `1px solid ${ac.rowLine}` }}>
+                    {t("articles.editor.noSubcats")}
                   </div>
                   <div className={css({ padding: "5px 6px" })}>
                     {standalone.map((c) => (
@@ -2135,16 +2085,7 @@ function CategoriesDialog({
               ) : null}
             </div>
           )}
-        </div>
-
-        <div className={css({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "12px 18px", flex: "none" })} style={{ borderTop: `1px solid ${ac.border}`, background: ac.surfaceSunken }}>
-          <span className={css({ fontSize: "12.5px" })} style={{ color: selectedCount ? ac.data : ac.muted }}>
-            {selectedCount} selected
-          </span>
-          <Button variant="primary" onClick={onClose}>Done</Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -2153,8 +2094,8 @@ function CategoriesDialog({
 function CatBlock({ children }: { children: ReactNode }) {
   return (
     <div
-      className={css({ breakInside: "avoid", borderRadius: "10px", overflow: "hidden", marginBottom: "14px" })}
-      style={{ border: `1px solid ${ac.border}` }}
+      className={css({ breakInside: "avoid", borderRadius: "12px", overflow: "hidden", marginBottom: "14px" })}
+      style={{ boxShadow: `inset 0 0 0 1px ${ac.rowLine}` }}
     >
       {children}
     </div>
@@ -2163,24 +2104,6 @@ function CatBlock({ children }: { children: ReactNode }) {
 
 // --- author picker ---------------------------------------------------------
 
-const authorOptionRow = css({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "10px",
-  width: "100%",
-  padding: "7px 10px",
-  borderRadius: "8px",
-  border: "none",
-  background: "transparent",
-  fontFamily: "inherit",
-  fontSize: "12.5px",
-  lineHeight: 1.5,
-  textAlign: "left",
-  cursor: "pointer",
-  _hover: { background: ac.surfaceHover },
-  _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "-2px" },
-});
 
 /** Every possible author, one search box, one click to reassign. Anchored
  *  under the Author row it belongs to — the Status & visibility popover's
@@ -2204,6 +2127,7 @@ function AuthorPicker({
   /** The row that opens the picker — a mousedown there must not close it. */
   triggerRef: RefObject<HTMLElement | null>;
 }) {
+  const t = useT();
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
   const filtered = query ? authors.filter((a) => a.name.toLowerCase().includes(query)) : authors;
@@ -2215,27 +2139,18 @@ function AuthorPicker({
       <div
         ref={panelRef}
         role="dialog"
-        aria-label="Author"
-        className={css({ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 30, marginTop: "4px", height: "260px", display: "flex", flexDirection: "column", borderRadius: "12px", overflow: "hidden" })}
-        style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}
+        aria-label={t("common.author")}
+        className={cx(popPanelClass, css({ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 30, marginTop: "4px", height: "260px", display: "flex", flexDirection: "column", padding: 0 }))}
       >
         <div className={css({ display: "flex", alignItems: "center", gap: "6px", padding: "8px 8px 8px 10px", flex: "none" })} style={{ borderBottom: `1px solid ${ac.rowLine}` }}>
-          <SearchInput placeholder="Search authors…" value={q} onValueChange={setQ} autoFocus />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className={css({ width: "24px", height: "24px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", flex: "none", _hover: { background: ac.surfaceHover } })}
-            style={{ color: ac.muted }}
-          >
-            <Icon name="x" size={12} strokeWidth={2.2} />
-          </button>
+          <SearchInput placeholder={t("articles.editor.searchAuthors")} value={q} onValueChange={setQ} autoFocus />
+          <IconButton name="x" label={t("action.close")} size="sm" onClick={onClose} />
         </div>
 
-        <div role="listbox" aria-label="Authors" className={css({ flex: 1, minHeight: 0, overflowY: "auto", padding: "6px" })}>
+        <div role="listbox" aria-label={t("articles.editor.authors")} className={css({ flex: 1, minHeight: 0, overflowY: "auto", padding: "6px" })}>
           {filtered.length === 0 ? (
             <p className={css({ fontSize: "12.5px", padding: "20px 8px", textAlign: "center" })} style={{ color: ac.muted }}>
-              No authors match &ldquo;{q}&rdquo;.
+              {t("articles.editor.noAuthors", { q })}
             </p>
           ) : (
             filtered.map((a) => {
@@ -2247,11 +2162,11 @@ function AuthorPicker({
                   role="option"
                   aria-selected={selected}
                   onClick={() => onSelect(a)}
-                  className={authorOptionRow}
-                  style={{ color: selected ? ac.text : ac.sub, fontWeight: selected ? 600 : 500 }}
+                  className={optionClass}
+                  style={{ fontWeight: selected ? 600 : 400 }}
                 >
-                  <span className={css({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })}>{a.name}</span>
-                  {selected ? <Icon name="check" size={13} strokeWidth={2.4} style={{ color: ac.accentText, flex: "none" }} /> : null}
+                  <span className={css({ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })}>{a.name}</span>
+                  {selected ? <Icon name="check" size={15} strokeWidth={2.2} style={{ color: ac.accentText, flex: "none" }} /> : null}
                 </button>
               );
             })
@@ -2290,8 +2205,10 @@ function SummaryRow({
         onClick={onClick}
         aria-expanded={expanded}
         aria-haspopup="dialog"
-        className={css({ fontSize: "12.5px", fontWeight: 600, cursor: "pointer", border: "none", background: "transparent", padding: "2px 0", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", _hover: { textDecoration: "underline" } })}
-        style={{ color: muted ? ac.muted : ac.accentText }}
+        // A value in plain ink; the accent only on hover, so the panel reads as
+        // a calm form and the accent stays for the actions (2026-11-10).
+        className={css({ fontSize: "12.5px", fontWeight: 600, cursor: "pointer", border: "none", background: "transparent", padding: "2px 0", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--colors-admin-text)", _hover: { textDecoration: "underline", color: "var(--colors-admin-accent-text)" } })}
+        style={muted ? { color: ac.muted } : undefined}
       >
         {value}
       </button>
@@ -2299,8 +2216,8 @@ function SummaryRow({
   );
 }
 
-const optionRow = css({ display: "flex", alignItems: "flex-start", gap: "10px", padding: "6px 8px", borderRadius: "8px" });
-const optionRowHover = css({ cursor: "pointer", _hover: { background: ac.surfaceHover } });
+const optionRow = css({ display: "flex", alignItems: "flex-start", gap: "10px", padding: "6px 8px", borderRadius: "10px" });
+const optionRowHover = css({ cursor: "pointer", transition: "background-color 120ms ease", _pointerHover: { background: "var(--colors-admin-fill)" } });
 
 /** The title + one-line description column the popover's rows share. */
 function RowText({ title, desc }: { title: string; desc: string }) {
@@ -2317,22 +2234,7 @@ function RowText({ title, desc }: { title: string; desc: string }) {
  *  keyboard and group semantics come free. */
 /** The month picker stays a native <select> (design system §5) on Input's
  *  geometry — the same rule the form screens follow. */
-const monthSelectClass = css({
-  flex: "1",
-  minWidth: 0,
-  height: "36px",
-  padding: "0 8px",
-  borderRadius: "9px",
-  fontSize: "13px",
-  fontFamily: "inherit",
-  cursor: "pointer",
-  color: "var(--colors-admin-text)",
-  background: "var(--colors-admin-surface-sunken)",
-  border: "1px solid var(--colors-admin-border)",
-  transition: "border-color .13s ease",
-  _hover: { borderColor: "var(--colors-admin-border-strong)" },
-  _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "2px" },
-});
+const monthSelectClass = cx(fieldClass, css({ flex: "1", minWidth: 0, cursor: "pointer", paddingRight: "6px" }));
 
 /** One numeric field of the date picker. It types freely and commits only a
  *  value inside [min, max], so a half-typed "2" on the way to "26" never yanks
@@ -2386,6 +2288,7 @@ function NumField({
  *  year. Edits the site-local ISO in place, always through clampSiteDate so
  *  the string can never describe a date that does not exist. */
 function DateFields({ value, onChange }: { value: string; onChange: (iso: string) => void }) {
+  const { t, locale } = useI18n();
   const p: SiteDateParts = parseSiteDate(value) ?? parseSiteDate(siteNowIso())!;
   const commit = (patch: Partial<SiteDateParts>) => onChange(formatSiteIso(clampSiteDate({ ...p, ...patch, second: 0 })));
   const pm = p.hour >= 12;
@@ -2395,36 +2298,36 @@ function DateFields({ value, onChange }: { value: string; onChange: (iso: string
   return (
     <div className={css({ padding: "4px 8px 4px" })}>
       <p className={cx(metaLabel, css({ margin: "0 0 6px" }))} style={{ color: ac.muted }}>
-        Time
+        {t("articles.date.time")}
       </p>
       <div className={rowClass}>
-        <NumField label="Hour" value={h12} min={1} max={12} width={48} onCommit={(h) => commit({ hour: to24(h, pm) })} />
+        <NumField label={t("articles.date.hour")} value={h12} min={1} max={12} width={48} onCommit={(h) => commit({ hour: to24(h, pm) })} />
         <span style={{ color: ac.muted }}>:</span>
-        <NumField label="Minute" value={p.minute} min={0} max={59} width={48} padTo={2} onCommit={(m) => commit({ minute: m })} />
+        <NumField label={t("articles.date.minute")} value={p.minute} min={0} max={59} width={48} padTo={2} onCommit={(m) => commit({ minute: m })} />
         <Segmented
           size="sm"
-          ariaLabel="AM or PM"
+          ariaLabel={t("articles.date.ampm")}
           value={pm ? "PM" : "AM"}
           options={[
-            { value: "AM", label: "AM" },
-            { value: "PM", label: "PM" },
+            { value: "AM", label: t("articles.date.am") },
+            { value: "PM", label: t("articles.date.pm") },
           ]}
           onChange={(v) => commit({ hour: to24(h12, v === "PM") })}
         />
       </div>
       <p className={cx(metaLabel, css({ margin: "10px 0 6px" }))} style={{ color: ac.muted }}>
-        Date
+        {t("articles.date.date")}
       </p>
       <div className={rowClass}>
-        <NumField label="Day" value={p.day} min={1} max={31} width={48} onCommit={(d) => commit({ day: d })} />
-        <select aria-label="Month" className={monthSelectClass} value={p.month} onChange={(e) => commit({ month: Number(e.target.value) })}>
-          {MONTHS_LONG.map((m, i) => (
+        <NumField label={t("articles.date.day")} value={p.day} min={1} max={31} width={48} onCommit={(d) => commit({ day: d })} />
+        <select aria-label={t("articles.date.month")} className={monthSelectClass} value={p.month} onChange={(e) => commit({ month: Number(e.target.value) })}>
+          {monthNames(locale).map((m, i) => (
             <option key={m} value={i + 1}>
               {m}
             </option>
           ))}
         </select>
-        <NumField label="Year" value={p.year} min={2000} max={2100} width={64} onCommit={(y) => commit({ year: y })} />
+        <NumField label={t("articles.date.year")} value={p.year} min={2000} max={2100} width={64} onCommit={(y) => commit({ year: y })} />
       </div>
     </div>
   );
@@ -2485,14 +2388,15 @@ function CheckRow({
 }
 
 function CatRow({ c, checked, onToggle, indent }: { c: CategoryNode; checked: boolean; onToggle: () => void; indent: boolean }) {
+  const { intl } = useI18n();
   return (
     <label
-      className={css({ display: "flex", alignItems: "center", gap: "9px", padding: "5px 8px", borderRadius: "6px", cursor: "pointer", _hover: { background: ac.surfaceHover } })}
+      className={css({ display: "flex", alignItems: "center", gap: "9px", padding: "5px 8px", borderRadius: "10px", cursor: "pointer", transition: "background-color 120ms ease", _pointerHover: { background: "var(--colors-admin-fill)" } })}
       style={{ paddingLeft: 8 + (indent ? c.depth * 14 : 0) }}
     >
       <Checkbox checked={checked} onChange={onToggle} label={c.name} />
       <span className={css({ fontSize: "13px", lineHeight: 1.6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })} style={{ fontWeight: c.depth === 0 ? 600 : 400 }}>{c.name}</span>
-      <span className={css({ fontSize: "11px", fontVariantNumeric: "tabular-nums", marginLeft: "auto", paddingLeft: "6px" })} style={{ color: ac.faint }}>{c.count.toLocaleString("en-US")}</span>
+      <span className={css({ fontSize: "11px", fontVariantNumeric: "tabular-nums", marginLeft: "auto", paddingLeft: "6px" })} style={{ color: ac.faint }}>{c.count.toLocaleString(intl)}</span>
     </label>
   );
 }

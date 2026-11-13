@@ -24,10 +24,13 @@ import { Bar, SkeletonKeyframes } from "../Skeleton";
 export default function EditorSkeleton({ note, chrome = false }: { note: string; chrome?: boolean }) {
   return (
     <div className={css({ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 })} aria-busy>
+      {/* Same floating card as the real editor (2026-11-10): 16px of grey,
+          the top bar as the card's top half, the band as its bottom half,
+          12px of grey, then the panels. */}
       {chrome ? (
         <div
-          className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "0 20px", height: "56px", flex: "none" })}
-          style={{ background: ac.surface, borderBottom: `1px solid ${ac.border}` }}
+          className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "0 20px", height: "56px", flex: "none", marginTop: "16px" })}
+          style={{ background: ac.surface, borderBottom: `1px solid ${ac.rowLine}`, borderRadius: "16px 16px 0 0", boxShadow: ac.shadowSm }}
         >
           <Bar w={32} h={32} r={8} />
           <Bar w={74} h={22} r={99} />
@@ -41,10 +44,10 @@ export default function EditorSkeleton({ note, chrome = false }: { note: string;
           height and position in the skeleton and in the real editor, so the
           text does not move when the editor takes over. */}
       <div
-        className={css({ display: "flex", alignItems: "center", gap: "10px", height: "56px", padding: "0 16px", flex: "none" })}
-        style={{ background: ac.surface, borderBottom: `1px solid ${ac.border}` }}
+        className={css({ display: "flex", alignItems: "center", gap: "10px", height: "56px", padding: "0 16px", flex: "none", marginBottom: "12px" })}
+        style={{ background: ac.surface, borderRadius: "0 0 16px 16px", boxShadow: ac.shadowSm }}
       >
-        <span className={css({ display: "inline-flex" })} style={{ color: ac.muted, animation: "admin-spin 0.9s linear infinite" }}>
+        <span className={css({ display: "inline-flex" })} style={{ color: ac.muted, animation: "adminSpin 0.9s linear infinite" }}>
           <Icon name="refresh" size={14} strokeWidth={2} />
         </span>
         <span role="status" className={css({ fontSize: "13px" })} style={{ color: ac.muted }}>
@@ -52,13 +55,13 @@ export default function EditorSkeleton({ note, chrome = false }: { note: string;
         </span>
       </div>
 
-      <div className={css({ display: "flex", alignItems: "flex-start" })}>
-        {/* Canvas: the same 1024px sheet in the same gutter, at the same
+      <div className={css({ display: "flex", alignItems: "flex-start", gap: "12px" })}>
+        {/* Canvas: the same 768px sheet in the same gutter, at the same
             min-height, so the real document lands where this one stood. */}
-        <div className={css({ flex: 1, minWidth: 0, padding: "32px 24px 120px" })}>
-          <div className={css({ maxWidth: "1024px", margin: "0 auto" })}>
+        <div className={css({ flex: 1, minWidth: 0, padding: "20px 24px 120px" })}>
+          <div className={css({ maxWidth: "768px", margin: "0 auto" })}>
             <div
-              className={css({ padding: "32px 32px 56px", minHeight: "calc(100vh - 176px)" })}
+              className={css({ padding: "32px 32px 56px", minHeight: "calc(100vh - 192px)" })}
               style={{ background: publishedPageBg, border: `1px solid ${ac.border}`, boxShadow: ac.shadowSm }}
             >
               <Bar w="100%" h={240} r={0} />
@@ -77,10 +80,10 @@ export default function EditorSkeleton({ note, chrome = false }: { note: string;
 
         {/* The docked settings column, at its real 320px. */}
         <aside
-          className={css({ width: "320px", flex: "none", position: "sticky", top: "112px", height: "calc(100vh - 112px)" })}
-          style={{ background: ac.surface, borderLeft: `1px solid ${ac.border}` }}
+          className={css({ width: "320px", flex: "none", position: "sticky", top: "140px", height: "calc(100vh - 156px)", borderRadius: "16px", overflow: "hidden" })}
+          style={{ background: ac.surface, boxShadow: ac.shadowSm }}
         >
-          <div className={css({ display: "flex", alignItems: "center", gap: "14px", height: "44px", padding: "0 14px" })} style={{ borderBottom: `1px solid ${ac.border}` }}>
+          <div className={css({ display: "flex", alignItems: "center", gap: "14px", height: "44px", padding: "0 14px" })} style={{ borderBottom: `1px solid ${ac.rowLine}` }}>
             <Bar w={34} h={13} />
             <Bar w={38} h={13} />
           </div>
@@ -101,7 +104,6 @@ export default function EditorSkeleton({ note, chrome = false }: { note: string;
       </div>
 
       <SkeletonKeyframes />
-      <style>{`@keyframes admin-spin { to { transform: rotate(360deg) } }`}</style>
     </div>
   );
 }

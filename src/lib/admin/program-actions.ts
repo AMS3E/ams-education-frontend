@@ -22,8 +22,14 @@ import {
   type ProgramType,
   type EditableEpisode,
 } from "./program-edit";
-import { AdminAuthError, AdminApiError } from "./client";
+import { AdminAuthError, AdminApiError, adminFetch } from "./client";
+import { buildEpisodeLabel, type SeasonPick } from "./episode-label";
 import { programByPostId } from "@/lib/programs";
+import { apiFetch } from "@/lib/api/client";
+import type { WpObjectEnvelope, WpProgram } from "@/lib/api/wp-types";
+import { getSession } from "@/lib/auth/session";
+import { getT } from "@/lib/i18n/server";
+import type { MessageKey, Translate } from "@/lib/i18n";
 
 export interface ProgramPayload {
   title: string;
@@ -55,17 +61,18 @@ export interface ProgramCreateResult {
 export async function createProgramAction(
   payload: ProgramPayload & { slug: string; status: "draft" | "publish" },
 ): Promise<ProgramCreateResult> {
+  const t = await getT();
   const title = payload.title.trim();
-  if (!title) return { ok: false, error: "Give the program a title first." };
+  if (!title) return { ok: false, error: t("programs.titleFirst") };
   const status = payload.status === "publish" ? "publish" : "draft";
 
   const slug = payload.slug.trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-    return { ok: false, error: "Give it a Latin URL slug (letters, digits, hyphens) — Khmer titles can't auto-slug." };
+    return { ok: false, error: t("programs.errLatinSlug") };
   }
 
   const releaseTs = isoDateToTs(payload.releaseDate);
-  if (releaseTs === null) return { ok: false, error: "Release date must be YYYY-MM-DD (or blank)." };
+  if (releaseTs === null) return { ok: false, error: t("programs.releaseDateFormat") };
 
   try {
     const created = await createProgram({
@@ -86,14 +93,14 @@ export async function createProgramAction(
     if (e instanceof AdminAuthError) redirect("/login");
     if (e instanceof AdminApiError) {
       console.warn(`[createProgram] WP ${e.status} on ${e.path}: ${e.detail}`);
-      return { ok: false, error: `WordPress rejected the create (${e.status} on ${e.path}). Check the server console for WP's message.` };
+      return { ok: false, error: t("programs.errCreateRejected", { status: e.status, path: e.path }) };
     }
     // Not an HTTP rejection: a timeout (WP save hooks — e.g. the Khmer→slug
     // Google-Translate plugin — can run long), unparseable response, or a
     // network drop. Surface the real reason; this is an internal tool.
     const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     console.warn(`[createProgram] ${msg}`);
-    return { ok: false, error: `Couldn't create the program — ${msg}` };
+    return { ok: false, error: t("programs.errCreateProgram", { msg }) };
   }
 }
 
@@ -103,13 +110,14 @@ export async function createProgramAction(
  *  quick; the link write can still be slow when the program is published, so
  *  the tab keeps its spinner. */
 export async function createShowAction(programId: number): Promise<ProgramCreateResult> {
+  const t = await getT();
   try {
     const program = await readProgramForEdit(programId);
     if (!program || program.type !== "movie") {
-      return { ok: false, error: "Only a movie-type program can get an episode collection." };
+      return { ok: false, error: t("programs.errMovieOnly") };
     }
     if (program.showId > 0) return { ok: true, id: program.showId }; // already linked — idempotent
-    if (!program.slug) return { ok: false, error: "This program has no slug yet — save it once first." };
+    if (!program.slug) return { ok: false, error: t("programs.errNoSlug") };
 
     const { showId } = await createShowForProgram({ id: program.id, title: program.title, slug: program.slug });
     return { ok: true, id: showId };
@@ -117,11 +125,11 @@ export async function createShowAction(programId: number): Promise<ProgramCreate
     if (e instanceof AdminAuthError) redirect("/login");
     if (e instanceof AdminApiError) {
       console.warn(`[createShow] WP ${e.status} on ${e.path}: ${e.detail}`);
-      return { ok: false, error: `WordPress rejected it (${e.status}). Check the server console for the reason.` };
+      return { ok: false, error: t("programs.errRejected", { status: e.status }) };
     }
     const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     console.warn(`[createShow] ${msg}`);
-    return { ok: false, error: `Couldn't create the episode collection — ${msg}` };
+    return { ok: false, error: t("programs.errCreateCollection", { msg }) };
   }
 }
 
@@ -137,6 +145,10 @@ export interface EpisodePayload {
   /** Plain text for the episode page's Description box (the excerpt). */
   description: string;
   thumbId: number;
+  /** An existing label to keep the shape of ("S2:26:E555"); "" = "S2:E14". */
+  labelTemplate: string;
+  /** The WordPress season picked in the dialog; null = by the label. */
+  seasonPick: SeasonPick;
 }
 
 /** Create a published episode under the program's show. Re-resolves the
@@ -145,52 +157,69 @@ export interface EpisodePayload {
  *  an error message, or the normalized values. */
 function normalizeEpisode(
   payload: EpisodePayload,
+  t: Translate,
 ):
   | { error: string }
   | { error?: undefined; title: string; season: number; episode: number; videoUrl: string; releaseTs: number } {
   const title = payload.title.trim();
-  if (!title) return { error: "Give the episode a title first." };
+  if (!title) return { error: t("programs.epTitleFirst") };
   const season = Math.trunc(payload.season);
   const episode = Math.trunc(payload.episode);
-  if (season < 1 || season > 99) return { error: "Season must be between 1 and 99." };
-  if (episode < 1 || episode > 9999) return { error: "Episode number must be between 1 and 9999." };
+  if (season < 1 || season > 99) return { error: t("programs.errSeasonRange") };
+  if (episode < 1 || episode > 9999) return { error: t("programs.errEpisodeRange") };
   const videoUrl = payload.videoUrl.trim();
   if (videoUrl && !/^https?:\/\//i.test(videoUrl)) {
-    return { error: "The video URL must start with http(s)://." };
+    return { error: t("programs.errVideoUrl") };
   }
   const releaseTs = isoDateToTs(payload.releaseDate);
-  if (releaseTs === null) return { error: "Release date must be YYYY-MM-DD (or blank)." };
+  if (releaseTs === null) return { error: t("programs.releaseDateFormat") };
   return { title, season, episode, videoUrl, releaseTs };
+}
+
+/** The dialog's season pick and label template, checked: server actions take
+ *  whatever the client sends. */
+function cleanPick(p: unknown): SeasonPick {
+  if (p === "new") return "new";
+  if (p && typeof p === "object") {
+    const { index, name } = p as { index?: unknown; name?: unknown };
+    if (Number.isInteger(index) && (index as number) >= 0 && typeof name === "string") return { index: index as number, name };
+  }
+  return null;
+}
+function cleanTemplate(t: unknown): string {
+  return typeof t === "string" && t.length <= 40 ? t : "";
 }
 
 /** Shared catch for the program/episode actions: an expired session goes to
  *  login, a WP rejection reports its status, anything else (timeout on a slow
  *  publish hook, network drop) surfaces the real reason — this is an internal
  *  tool, a generic "try again" just hides the cause. */
-function programFail(tag: string, e: unknown, what: string): ProgramCreateResult {
+function programFail(tag: string, e: unknown, t: Translate, what: MessageKey): ProgramCreateResult {
   if (e instanceof AdminAuthError) redirect("/login");
   if (e instanceof AdminApiError) {
     console.warn(`[${tag}] WP ${e.status} on ${e.path}: ${e.detail}`);
-    return { ok: false, error: `WordPress rejected it (${e.status}). Check the server console for the reason.` };
+    return { ok: false, error: t("programs.errRejected", { status: e.status }) };
   }
   const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
   console.warn(`[${tag}] ${msg}`);
-  return { ok: false, error: `${what} — ${msg}` };
+  // `what` is a "Couldn't … — {msg}" key.
+  return { ok: false, error: t(what, { msg }) };
 }
 
 export async function createEpisodeAction(programId: number, payload: EpisodePayload): Promise<ProgramCreateResult> {
-  const v = normalizeEpisode(payload);
+  const t = await getT();
+  const v = normalizeEpisode(payload, t);
   if (v.error !== undefined) return { ok: false, error: v.error };
   const { title, season, episode, videoUrl, releaseTs } = v;
 
   try {
     const program = await readProgramForEdit(programId);
-    if (!program) return { ok: false, error: "Program not found." };
-    if (program.showId <= 0) return { ok: false, error: "This program has no episode collection yet." };
+    if (!program) return { ok: false, error: t("programs.notFound") };
+    if (program.showId <= 0) return { ok: false, error: t("programs.errNoCollectionYet") };
 
     const created = await createEpisode({
       showId: program.showId,
-      label: `S${season}:E${episode}`,
+      label: buildEpisodeLabel(cleanTemplate(payload.labelTemplate), season, episode),
       slug: `${program.slug || `program-${program.id}`}-s${season}e${episode}`,
       title,
       videoUrl,
@@ -198,6 +227,7 @@ export async function createEpisodeAction(programId: number, payload: EpisodePay
       runTime: payload.runTime.trim(),
       description: payload.description.trim(),
       thumbId: payload.thumbId,
+      seasonPick: cleanPick(payload.seasonPick),
     });
     // The public episode surfaces are busted by the WP plugin's publish
     // webhook; mirror it locally so this deployment refreshes even if the
@@ -209,11 +239,11 @@ export async function createEpisodeAction(programId: number, payload: EpisodePay
     if (e instanceof AdminAuthError) redirect("/login");
     if (e instanceof AdminApiError) {
       console.warn(`[createEpisode] WP ${e.status} on ${e.path}: ${e.detail}`);
-      return { ok: false, error: `WordPress rejected the episode (${e.status}). Check the server console for the reason.` };
+      return { ok: false, error: t("programs.errEpisodeRejected", { status: e.status }) };
     }
     const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     console.warn(`[createEpisode] ${msg}`);
-    return { ok: false, error: `Couldn't create the episode — ${msg}` };
+    return { ok: false, error: t("programs.errCreateEpisode", { msg }) };
   }
 }
 
@@ -223,12 +253,13 @@ export async function createEpisodeAction(programId: number, payload: EpisodePay
 export async function loadEpisodeAction(
   episodeId: number,
 ): Promise<{ ok: boolean; error?: string; episode?: EditableEpisode }> {
+  const t = await getT();
   try {
     const episode = await readEpisodeForEdit(episodeId);
-    if (!episode) return { ok: false, error: "Episode not found — it may have been trashed already." };
+    if (!episode) return { ok: false, error: t("programs.errEpisodeNotFound") };
     return { ok: true, episode };
   } catch (e) {
-    return programFail("loadEpisode", e, "Couldn't load the episode");
+    return programFail("loadEpisode", e, t, "programs.errLoadEpisode");
   }
 }
 
@@ -240,22 +271,24 @@ export async function updateEpisodeAction(
   episodeId: number,
   payload: EpisodePayload,
 ): Promise<ProgramCreateResult> {
-  const v = normalizeEpisode(payload);
+  const t = await getT();
+  const v = normalizeEpisode(payload, t);
   if (v.error !== undefined) return { ok: false, error: v.error };
   const { title, season, episode, videoUrl, releaseTs } = v;
 
   try {
     const program = await readProgramForEdit(programId);
-    if (!program) return { ok: false, error: "Program not found." };
+    if (!program) return { ok: false, error: t("programs.notFound") };
 
     await updateEpisode(episodeId, {
-      label: `S${season}:E${episode}`,
+      label: buildEpisodeLabel(cleanTemplate(payload.labelTemplate), season, episode),
       title,
       videoUrl,
       releaseTs,
       runTime: payload.runTime.trim(),
       description: payload.description.trim(),
       thumbId: payload.thumbId,
+      seasonPick: cleanPick(payload.seasonPick),
     });
     // Mirror the WP publish webhook locally so this deployment refreshes even
     // if the webhook is down.
@@ -263,7 +296,7 @@ export async function updateEpisodeAction(
     if (program.showId > 0) revalidateTag(`tv-show:${program.showId}`, "max");
     return { ok: true, id: episodeId };
   } catch (e) {
-    return programFail("updateEpisode", e, "Couldn't save the episode");
+    return programFail("updateEpisode", e, t, "programs.errSaveEpisode");
   }
 }
 
@@ -286,16 +319,48 @@ async function trashOrConfirm(type: ProgramType | "episode", id: number, timeout
 
 /** Move an episode to the trash — recoverable from wp-admin's Trash. */
 export async function trashEpisodeAction(programId: number, episodeId: number): Promise<ProgramCreateResult> {
+  const t = await getT();
   try {
     const program = await readProgramForEdit(programId);
-    if (!program) return { ok: false, error: "Program not found." };
+    if (!program) return { ok: false, error: t("programs.notFound") };
 
     await trashOrConfirm("episode", episodeId);
     revalidateTag("episodes", "max");
     if (program.showId > 0) revalidateTag(`tv-show:${program.showId}`, "max");
     return { ok: true, id: episodeId };
   } catch (e) {
-    return programFail("trashEpisode", e, "Couldn't trash the episode");
+    return programFail("trashEpisode", e, t, "programs.errTrashEpisode");
+  }
+}
+
+/** Delete an EMPTY season from the program's show (afa 1.28.0). WordPress
+ *  refuses a season that still holds an episode, or one that changed since the
+ *  page loaded; its own words are passed back. */
+export async function deleteSeasonAction(programId: number, index: number, name: string): Promise<ProgramCreateResult> {
+  const t = await getT();
+  if (!Number.isInteger(index) || index < 0 || typeof name !== "string") return { ok: false, error: t("programs.errSeasonCantDelete") };
+  try {
+    const program = await readProgramForEdit(programId);
+    if (!program) return { ok: false, error: t("programs.notFound") };
+    if (program.showId <= 0) return { ok: false, error: t("programs.errNoCollection") };
+    await adminFetch(`/wp/v2/web/tv-show-seasons/delete`, { method: "POST", body: { tv_show: program.showId, index, name } });
+    revalidateTag("episodes", "max");
+    revalidateTag(`tv-show:${program.showId}`, "max");
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof AdminApiError && e.status === 404 && e.detail.includes("rest_no_route")) {
+      return { ok: false, error: t("programs.errSeasonPlugin") };
+    }
+    if (e instanceof AdminApiError && (e.status === 409 || e.status === 404)) {
+      let message = "";
+      try {
+        message = String((JSON.parse(e.detail) as { message?: string }).message ?? "");
+      } catch {
+        // not JSON
+      }
+      return { ok: false, error: message || t("programs.errSeasonRefused") };
+    }
+    return programFail("deleteSeason", e, t, "programs.errDeleteSeason");
   }
 }
 
@@ -310,9 +375,10 @@ export async function trashEpisodeAction(programId: number, episodeId: number): 
  * Clear them in wp-admin if you want them gone for good.
  */
 export async function trashProgramAction(programId: number): Promise<ProgramCreateResult> {
+  const t = await getT();
   try {
     const program = await readProgramForEdit(programId);
-    if (!program) return { ok: false, error: "Program not found." };
+    if (!program) return { ok: false, error: t("programs.notFound") };
 
     // Resolve the public slug BEFORE the delete, while the registry still maps
     // this post id to a route.
@@ -344,7 +410,7 @@ export async function trashProgramAction(programId: number): Promise<ProgramCrea
     if (program.status === "publish") revalidateTag("program-registry", "max");
     return { ok: true, id: program.id };
   } catch (e) {
-    return programFail("trashProgram", e, "Couldn't trash the program");
+    return programFail("trashProgram", e, t, "programs.errTrashProgram");
   }
 }
 
@@ -379,11 +445,12 @@ export async function saveProgramAction(
   payload: ProgramPayload,
   status?: "draft" | "publish",
 ): Promise<ProgramSaveResult> {
+  const t = await getT();
   const title = payload.title.trim();
-  if (!title) return { ok: false, error: "Give the program a title first." };
+  if (!title) return { ok: false, error: t("programs.titleFirst") };
 
   const releaseTs = isoDateToTs(payload.releaseDate);
-  if (releaseTs === null) return { ok: false, error: "Release date must be YYYY-MM-DD (or blank)." };
+  if (releaseTs === null) return { ok: false, error: t("programs.releaseDateFormat") };
 
   try {
     const saved = await updateProgram(type, id, {
@@ -403,8 +470,8 @@ export async function saveProgramAction(
       ok: false,
       error:
         e instanceof AdminApiError
-          ? "WordPress rejected the save. Check your permissions and try again."
-          : "Couldn't save. Please try again.",
+          ? t("programs.errSaveRejected")
+          : t("programs.couldntSave"),
     };
   }
 }
@@ -416,6 +483,7 @@ export async function setProgramStatusAction(
   id: number,
   status: "draft" | "publish",
 ): Promise<ProgramSaveResult> {
+  const t = await getT();
   try {
     const saved = await updateProgramStatus(type, id, status);
     await bustProgram(id, saved.status === "publish", true);
@@ -426,8 +494,50 @@ export async function setProgramStatusAction(
       ok: false,
       error:
         e instanceof AdminApiError
-          ? `WordPress rejected the ${status === "publish" ? "publish" : "unpublish"}. Check your permissions and try again.`
-          : "Couldn't change the status. Please try again.",
+          ? t(status === "publish" ? "programs.errPublishRejected" : "programs.errUnpublishRejected")
+          : t("programs.errStatus"),
     };
+  }
+}
+
+/** The backdrop's picture for the program page's header. The editor's program
+ *  read carries only the backdrop's attachment id (a URL would cost a second
+ *  ~4s REST call on every open), so the header asks for it AFTER it has
+ *  painted, blurred poster first. Display-only, so a cache is fine here:
+ *   1. a published program the registry knows → the public site's own
+ *      `web/program` read (same URL + tags as lib/programs, so usually a cache
+ *      hit costing no WordPress call);
+ *   2. otherwise (a draft, or the public read fails) → the attachment itself.
+ *  Never throws: "" just leaves the blurred poster in place. */
+export async function loadProgramBackdropAction(programId: number, backdropId: number): Promise<{ url: string }> {
+  if (!backdropId) return { url: "" };
+  // Gate on a session like every admin read — the attachment read below would
+  // demand one anyway; the public read would not.
+  const session = await getSession();
+  if (!session) return { url: "" };
+
+  try {
+    const ref = await programByPostId(programId);
+    if (ref) {
+      const env = await apiFetch<WpObjectEnvelope<WpProgram>>(`/wp/v2/web/program?id=${ref.postId}`, {
+        revalidate: 3600,
+        tags: ["program", `program:${ref.slug}`],
+      });
+      const url = env.data?.backdrop?.url;
+      if (url) return { url };
+    }
+  } catch {
+    // fall through to the attachment
+  }
+
+  try {
+    const { data } = await adminFetch<{
+      source_url?: string;
+      media_details?: { sizes?: Record<string, { source_url?: string }> };
+    }>(`/wp/v2/media/${backdropId}`, { query: { _fields: "source_url,media_details" } });
+    const sizes = data?.media_details?.sizes;
+    return { url: sizes?.large?.source_url ?? sizes?.medium_large?.source_url ?? data?.source_url ?? "" };
+  } catch {
+    return { url: "" };
   }
 }

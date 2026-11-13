@@ -5,6 +5,11 @@ import { listPostTemplates, type PostTemplate } from "@/lib/admin/post-edit";
 import { listAuthors, type AuthorOption } from "@/lib/admin/users";
 import { readProfile } from "@/lib/admin/settings";
 import { AdminAuthError } from "@/lib/admin/client";
+import { adminTitleT } from "@/lib/admin/title";
+
+export async function generateMetadata() {
+  return adminTitleT("action.newArticle");
+}
 
 // New Article — the editor with no post. Categories are loaded so the picker is
 // real; everything else starts blank. The editor asks WordPress for its
@@ -20,14 +25,16 @@ export default async function AdminNewArticlePage() {
   let currentAuthor: AuthorOption | null = null;
   try {
     // All at once — see the [id] page for why this must not be sequential.
-    // The profile fetch degrades on its own (.catch): the signed-in user's
-    // name is a nicety for the Author row's initial label, never worth
-    // failing the whole screen over.
+    // The profile read degrades on its own (.catch): the signed-in user's
+    // name is a nicety for the Author row's first label, never worth failing
+    // the whole screen over.
     [categories, templates, authors, currentAuthor] = await Promise.all([
       readCategories(),
       listPostTemplates(),
       listAuthors(),
-      readProfile().then((p) => ({ id: p.id, name: p.name })).catch(() => null),
+      readProfile()
+        .then((p) => ({ id: p.id, name: p.name }))
+        .catch(() => null),
     ]);
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");

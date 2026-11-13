@@ -280,6 +280,28 @@ export async function programByPostId(postId: number): Promise<ProgramRef | unde
   return (await getProgramRegistry()).find((p) => p.postId === postId);
 }
 
+/**
+ * Each PUBLISHED program's address on the WordPress site (movie post id ->
+ * REST `link`), for the dashboard's View buttons (owner, 2026-11-12: they open
+ * the WordPress site, not this one). Core REST is the only source of the real
+ * address: Custom Permalinks owns it ("/program/digital/daily-feed"), and the
+ * shortcut `/?p=<id>` that the fast API uses lands on the HOMEPAGE for a movie
+ * (measured 2026-11-12; it only resolves for articles). Public, tiny (id +
+ * link), cached an hour under the registry's tags, so a publish refreshes it.
+ */
+export async function wpProgramLinks(): Promise<Map<number, string>> {
+  const links = new Map<number, string>();
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch = await apiFetch<{ id: number; link?: string }[]>(`/wp/v2/movie?per_page=${PER_PAGE}&page=${page}&_fields=id,link`, {
+      revalidate: 3600,
+      tags: ["program", "program-registry"],
+    });
+    for (const r of batch) if (r.link) links.set(r.id, r.link);
+    if (batch.length < PER_PAGE) break;
+  }
+  return links;
+}
+
 export async function getProgramSlugs(): Promise<string[]> {
   return (await getProgramRegistry()).map((p) => p.slug);
 }

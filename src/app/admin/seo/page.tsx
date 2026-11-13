@@ -3,6 +3,11 @@ import SeoListScreen from "@/components/admin/seo/SeoListScreen";
 import { getSession } from "@/lib/auth/session";
 import { listSeoRows, type SeoListResult } from "@/lib/admin/seo";
 import { AdminAuthError } from "@/lib/admin/client";
+import { adminTitleT } from "@/lib/admin/title";
+
+export async function generateMetadata() {
+  return adminTitleT("articles.page.seo");
+}
 
 // Server-first, unlike the TanStack-converted lists: this read has no fast-path
 // resource and no BFF route, and the workbench is a low-traffic sweep tool —

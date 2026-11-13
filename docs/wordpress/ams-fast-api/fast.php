@@ -16,7 +16,11 @@
  *   GET /wp-content/plugins/ams-fast-api/fast.php?r=posts&page=1
  *   Header: X-AMS-Token: <the same token ams-frontend-api mints at web/login>
  *
- * READ-ONLY: every statement in this file is a SELECT.
+ * READ-ONLY: every statement in this file is a SELECT, with ONE exception
+ * since 1.12.0: the daily-views book ({prefix}ams_daily_views), a table of
+ * this plugin's own that it creates and fills after a dashboard reply has
+ * been sent. It holds day totals only and no request input reaches it. See
+ * THE DAILY-VIEWS BOOK.
  *
  * RESOURCES (?r=): posts, dashboard, categories, tags, authors, users, media,
  * programs, roles (1.1.0 — every admin LIST screen), plus settings, profile,
@@ -42,8 +46,44 @@
  * 1.8.4: the `program` resource serves `excerpt` (post_excerpt — what the
  * public program page shows) and renames `description` to `body`
  * (post_content — the old WP page's layout canvas); see its header.
- * 1.8.5: AMS_FAST_CDN_BASE corrected from the `infotainment` bucket to
- * `education` — every offloaded-media URL this file built was 404ing.
+ * 1.8.5: `posts` takes `before` — the exclusive upper bound pairing `after` —
+ * for the Articles list's custom date range. Older deploys drop the param
+ * silently, which is why the frontend routes `before` reads to REST until
+ * this version is confirmed live (posts.ts FAST_POSTS_BEFORE_SUPPORTED).
+ * 1.9.0 (owner's dashboard rework, 2026-11-10): `dashboard` adds `week` (the
+ * Monday-to-Sunday calendar week on the site clock: site-wide views, stories
+ * published, and the list of them) and `articleViews` on every series point
+ * (views of ARTICLES only — the old `views` counts every tracked type, programs
+ * and pages included, and stays for frontends that still read it). New
+ * resource `dash-programs` (?days or ?from/?to): program views per day plus the
+ * top programs, episodes folded into their show and the show into its movie.
+ * Additive only: every 1.8.x field is still sent.
+ * 1.10.0: ranked rows carry `thumb` (featured image / program poster — the
+ * ranked cards show it in place of the share bar); `week.days` gives the week
+ * Mon..Sun a day at a time (the strip's mini row); new resource `dash-day`
+ * (?d=Y-m-d&kind=articles|programs) breaks one chart day down.
+ * 1.11.0: `today.hours` (24 entries, views + stories per hour — the strip's
+ * hourly row); `dash-day` adds `readTotal` / `programsTotal` so the dialog's
+ * list can close with "+ N other articles"; the article series now counts
+ * PUBLISHED articles only, the same filter as the lists, so they add up.
+ * 1.11.1: `dash-programs` reads its window in ONE scan instead of two (90
+ * days used to outrun the frontend's timeout).
+ * 1.11.2: `week.stories` rows add `thumb`, `categoryNames` and `views` (views
+ * since the week began; null without WPP), so the week card matches the
+ * ranked cards. Additive only.
+ * 1.12.0: chart windows past 90 days (owner, 2026-11-11). `dashboard` and
+ * `dash-programs` accept a custom ?from/?to up to AMS_FAST_MAX_SPAN days;
+ * past 90 days the chart reads the new daily-views book (one row per day,
+ * filled in the background) and the ranked lists cover the window's last 90
+ * days. Both add `unit`, `pendingBefore`, `rankFrom` and `viewsSince`.
+ * `dash-day` accepts any day back AMS_FAST_MAX_SPAN days (was 400). Windows
+ * up to 90 days are unchanged. Additive only.
+ * 1.12.1: `media` rows' `thumb` is the 768px rendition (medium_large, then
+ * large, medium, thumbnail) instead of the 150px thumbnail, which the Media
+ * grid drew blown up and blurry.
+ * EDUCATION EDITION: identical to infotainment's 1.12.1 except AMS_FAST_CDN_BASE
+ * (the `education` bucket). Education jumped here from its own 1.8.5 on
+ * 2026-11-13.
  * Gates: users + roles require list_users; media requires edit_posts;
  * settings requires manage_options; programs/program/episode require the
  * (derived) program caps; profile is always the token's own user.
@@ -143,14 +183,8 @@ if ( ! defined( 'AMS_FAST_DIAG_TOKEN' ) ) {
 
 /** KH Offloader -> Custom Domain (CDN URL), verbatim, no trailing slash.
  *  Override in wp-config.php if the bucket or domain ever changes.
- *  1.8.5: was hardcoded to the `infotainment` bucket — a leftover from before
- *  this plugin's install moved to education.ams.com.kh, whose media lives in
- *  the `education` bucket instead. Every fast-path media/program/episode URL
- *  built from this constant 404'd (confirmed live: WP REST's own offloaded
- *  source_url is https://s3.ams.com.kh/education/..., not .../infotainment/...),
- *  which is why the admin Media screen showed every thumbnail broken while
- *  filenames/sizes (read straight from the database, not this constant) were
- *  fine. */
+ *  EDUCATION: this site's offloaded media lives in the `education` bucket
+ *  (WP REST's own source_url is https://s3.ams.com.kh/education/...). */
 if ( ! defined( 'AMS_FAST_CDN_BASE' ) ) {
 	define( 'AMS_FAST_CDN_BASE', 'https://s3.ams.com.kh/education' );
 }
@@ -167,6 +201,15 @@ define( 'AMS_FAST_TTL_REFERENCE', 300 );
 
 /** Hard ceiling on rows per request, mirroring REST's per_page cap. */
 define( 'AMS_FAST_MAX_PER_PAGE', 100 );
+
+/** The longest custom chart window (1.12.0), about 16 years: past 90 days the
+ *  charts read the daily-views book, one small row per day, so the ceiling
+ *  only guards against nonsense input, not against cost. */
+define( 'AMS_FAST_MAX_SPAN', 6000 );
+
+/** Live sums are trusted up to this many days; a book gap longer than this is
+ *  read live for its newest AMS_FAST_LIVE_GAP days only (see the book). */
+define( 'AMS_FAST_LIVE_GAP', 45 );
 
 // A stray warning printed before the headers would corrupt the JSON body.
 @ini_set( 'display_errors', '0' );
@@ -787,6 +830,7 @@ function ams_fast_res_posts( array $user, array $caps ) {
 	$category = ams_fast_int_param( 'category', 0 );
 	$author   = ams_fast_int_param( 'author', 0 );
 	$after    = ams_fast_param( 'after' );
+	$before   = ams_fast_param( 'before' );
 	$search   = trim( ams_fast_param( 'q' ) );
 	$orderby  = ( 'modified' === ams_fast_param( 'orderby', 'date' ) ) ? 'post_modified' : 'post_date';
 
@@ -815,6 +859,14 @@ function ams_fast_res_posts( array $user, array $caps ) {
 		// Exclusive, matching WP_Date_Query's default when `inclusive` is unset.
 		$where[]  = 'p.post_date > %s';
 		$params[] = str_replace( 'T', ' ', $after );
+	}
+
+	if ( '' !== $before ) {
+		// The upper edge of the Articles list's custom range (1.8.5). Exclusive
+		// like `after` and like REST's own `before`, so the BFF sends the day
+		// AFTER the chosen end date at midnight. Same column, same index.
+		$where[]  = 'p.post_date < %s';
+		$params[] = str_replace( 'T', ' ', $before );
 	}
 
 	if ( $category > 0 ) {
@@ -1106,8 +1158,17 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 	 * the leaderboard. Validated and clamped by ams_fast_custom_range(): `to`
 	 * capped at today, the span at 90 days (the 57-second 365-day probe is why
 	 * the ceiling exists at all), and an unusable pair falls back to ?days. */
-	list( $c_from, $c_to ) = ams_fast_custom_range( ams_fast_param( 'from' ), ams_fast_param( 'to' ), $today );
+	list( $c_from, $c_to ) = ams_fast_custom_range( ams_fast_param( 'from' ), ams_fast_param( 'to' ), $today, AMS_FAST_MAX_SPAN );
 	$custom = null !== $c_from;
+
+	/* LONG window (1.12.0): a custom window past 90 days. Its chart reads the
+	 * daily-views book instead of summing WPP's table live, and the ranked
+	 * lists (top stories, the leaderboard) cover only its LAST 90 days, since
+	 * a ranking has no book and a live year-long ranking is the 57-second
+	 * query. `rankFrom` in the payload says where they start. */
+	$long      = $custom && ams_fast_span_days( $c_from, $c_to ) > 90;
+	$rank_from = $long ? max( $c_from, ams_fast_ymd_add( $c_to, -89 ) ) : null;
+	$today_d   = $today->format( 'Y-m-d' );
 
 	/* TWO bounds, and they are not interchangeable.
 	 *   $start       — the SERIES window. On presets, always at least 14 days,
@@ -1129,7 +1190,7 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 	$end_excl    = $custom
 		? DateTimeImmutable::createFromFormat( '!Y-m-d', $c_to, $tz )->modify( '+1 day' )->format( 'Y-m-d' ) . ' 00:00:00'
 		: null;
-	$start_range = $custom ? $c_from . ' 00:00:00' : $today->modify( '-' . ( $days - 1 ) . ' days' )->format( 'Y-m-d' ) . ' 00:00:00';
+	$start_range = $custom ? ( $long ? $rank_from : $c_from ) . ' 00:00:00' : $today->modify( '-' . ( $days - 1 ) . ' days' )->format( 'Y-m-d' ) . ' 00:00:00';
 	$stale_at    = $today->modify( '-30 days' )->format( 'Y-m-d H:i:s' );
 
 	/* ---- queue: what is blocked on this user ---- */
@@ -1213,9 +1274,19 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 	$summary_table = $wpdb->prefix . 'popularpostssummary';
 	$has_summary   = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $summary_table ) ) === $summary_table );
 
-	$views_by_day = array();
-	$has_views    = false;
+	$views_by_day   = array();
+	$has_views      = false;
+	$pending_before = null;
+	$views_since    = $has_summary ? ams_fast_views_since( $summary_table ) : null;
 	if ( $has_summary ) {
+		// Every dashboard load lends the book a few seconds AFTER its reply
+		// has gone out (1.12.0); see ams_fast_book_after_response().
+		ams_fast_book_schedule();
+	}
+	if ( $has_summary && $long ) {
+		$has_views = true;
+		list( $views_by_day, $pending_before ) = ams_fast_book_series( $summary_table, $c_from, $c_to, $today_d, 'site', $views_since );
+	} elseif ( $has_summary ) {
 		$has_views  = true;
 		$series_key = $custom ? 'wpp:series:c:' . $c_from . ':' . $c_to : 'wpp:series:' . $fetch;
 		$cached     = ams_fast_cache_get( $series_key, $hit );
@@ -1239,7 +1310,49 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 		}
 	}
 
-	$series    = ams_fast_fill_days( $start_d, $series_days, $views_by_day, $posts_by_day );
+	/* ---- series: ARTICLE views per day (1.9.0) ----
+	 *
+	 * The owner split the dashboard in two (2026-11-10): the article chart
+	 * counts articles, a separate program chart counts programs. So this is the
+	 * same daily sum restricted to post_type 'post' — a JOIN, priced like the
+	 * top-5 ranking that already joins over the same window. PUBLISHED only
+	 * (1.11.0; it was any status in 1.9-1.10), exactly like every ranked list,
+	 * so a day's breakdown adds up to the chart's number for that day. Own
+	 * memo key, so the site-wide sum above keeps serving 1.8.x frontends. */
+
+	$article_by_day = array();
+	if ( $has_summary && $long ) {
+		list( $article_by_day, $pending_before ) = ams_fast_book_series( $summary_table, $c_from, $c_to, $today_d, 'articles', $views_since );
+	} elseif ( $has_summary ) {
+		$a_key  = $custom ? 'wpp:aseries2:c:' . $c_from . ':' . $c_to : 'wpp:aseries2:' . $fetch;
+		$cached = ams_fast_cache_get( $a_key, $hit );
+		if ( $hit && is_array( $cached ) ) {
+			$article_by_day = $cached;
+		} else {
+			$until_a2 = null !== $end_excl ? ' AND s.view_datetime < %s' : '';
+			$a_rows   = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT DATE(s.view_datetime) d, SUM(s.pageviews) v
+					 FROM $summary_table s
+					 INNER JOIN $T_POSTS p ON p.ID = s.postid
+					 WHERE p.post_type = 'post' AND p.post_status = 'publish' AND s.view_datetime >= %s$until_a2
+					 GROUP BY DATE(s.view_datetime)",
+					$bounds
+				)
+			);
+			foreach ( (array) $a_rows as $row ) {
+				$article_by_day[ (string) $row->d ] = (int) $row->v;
+			}
+			ams_fast_cache_set( $a_key, $article_by_day, AMS_FAST_TTL_REFERENCE );
+		}
+	}
+
+	$series = ams_fast_fill_days( $start_d, $series_days, $views_by_day, $posts_by_day );
+	if ( $has_summary ) {
+		foreach ( $series as $i => $point ) {
+			$series[ $i ]['articleViews'] = isset( $article_by_day[ $point['d'] ] ) ? (int) $article_by_day[ $point['d'] ] : 0;
+		}
+	}
 
 	/* ---- KPI: this 7 days vs the 7 before, PINNED to today ----
 	 *
@@ -1383,13 +1496,23 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 	$today_start = $today->format( 'Y-m-d 00:00:00' );
 	$yesterday   = $today->modify( '-1 day' );
 
+	/* The calendar week (1.9.0): Monday 00:00 to Sunday 23:59 on the site
+	 * clock. Its views ride in the SAME 120-second memo as today's, so the
+	 * week can never read lower than today on a Monday. The memo key carries
+	 * the Monday, so last week's number cannot survive into a new week. */
+	list( $week_from, $week_to ) = ams_fast_week_bounds( $today );
+	$week_start                  = $week_from . ' 00:00:00';
+
 	$today_views = null;
 	$y_views     = null;
 	$top_hour    = null;
+	$week_views  = null;
+	$week_by_day = array();
+	$hour_views  = array();
 	if ( $has_summary ) {
-		$cached = ams_fast_cache_get( 'wpp:today:v1', $hit );
-		if ( $hit && is_array( $cached ) && 3 === count( $cached ) ) {
-			list( $today_views, $y_views, $top_hour ) = $cached;
+		$cached = ams_fast_cache_get( 'wpp:today:v4:' . $week_from, $hit );
+		if ( $hit && is_array( $cached ) && 5 === count( $cached ) ) {
+			list( $today_views, $y_views, $top_hour, $week_by_day, $hour_views ) = $cached;
 		} else {
 			$today_views = (int) $wpdb->get_var(
 				$wpdb->prepare( "SELECT COALESCE(SUM(pageviews),0) FROM $summary_table WHERE view_datetime >= %s", $today_start )
@@ -1403,8 +1526,34 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 			);
 			$hour_rows = ams_fast_wpp_ranked( $summary_table, $today->modify( '-1 hour' )->format( 'Y-m-d H:i:s' ), 1 );
 			$top_hour  = $hour_rows ? $hour_rows[0] : null;
-			ams_fast_cache_set( 'wpp:today:v1', array( $today_views, $y_views, $top_hour ), 120 );
+			// The week, a day at a time (1.10.0): the strip's Mon-Sun mini row,
+			// and summed for the week's total, so the two can never disagree.
+			$week_by_day = array();
+			$wv_rows     = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT DATE(view_datetime) d, SUM(pageviews) v FROM $summary_table
+					 WHERE view_datetime >= %s GROUP BY DATE(view_datetime)",
+					$week_start
+				)
+			);
+			foreach ( (array) $wv_rows as $row ) {
+				$week_by_day[ (string) $row->d ] = (int) $row->v;
+			}
+			// Today hour by hour (1.11.0): the strip's mini row under "Pageviews today".
+			$hour_views = array();
+			$hv_rows    = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT HOUR(view_datetime) h, SUM(pageviews) v FROM $summary_table
+					 WHERE view_datetime >= %s GROUP BY HOUR(view_datetime)",
+					$today_start
+				)
+			);
+			foreach ( (array) $hv_rows as $row ) {
+				$hour_views[ (int) $row->h ] = (int) $row->v;
+			}
+			ams_fast_cache_set( 'wpp:today:v4:' . $week_from, array( $today_views, $y_views, $top_hour, $week_by_day, $hour_views ), 120 );
 		}
+		$week_views = array_sum( $week_by_day );
 	}
 	if ( $top_hour ) {
 		$named    = ams_fast_wpp_attach_names( array( $top_hour ) );
@@ -1414,7 +1563,127 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 	$sql         = "SELECT COUNT(*) FROM $T_POSTS
 		 WHERE post_type = 'post' AND post_status = 'publish' AND post_date >= %s$own_sql";
 	$posts_today = (int) $wpdb->get_var( $wpdb->prepare( $sql, array_merge( array( $today_start ), $own_params ) ) );
-	$ms_today    = ams_fast_ms( microtime( true ) - $t0 );
+
+	/* Today hour by hour (1.11.0): views from the memo above, stories here
+	 * (scope-aware, read-your-writes). Always 24 entries; hours still to come
+	 * are zeros and the frontend draws them faint. */
+	$hour_posts = array();
+	if ( $posts_today > 0 ) {
+		$hp_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT HOUR(post_date) h, COUNT(*) n FROM $T_POSTS
+				 WHERE post_type = 'post' AND post_status = 'publish' AND post_date >= %s$own_sql
+				 GROUP BY HOUR(post_date)",
+				array_merge( array( $today_start ), $own_params )
+			)
+		);
+		foreach ( (array) $hp_rows as $row ) {
+			$hour_posts[ (int) $row->h ] = (int) $row->n;
+		}
+	}
+	$today_hours = array();
+	for ( $h = 0; $h < 24; $h++ ) {
+		$today_hours[] = array(
+			'h'     => $h,
+			'views' => isset( $hour_views[ $h ] ) ? (int) $hour_views[ $h ] : 0,
+			'posts' => isset( $hour_posts[ $h ] ) ? (int) $hour_posts[ $h ] : 0,
+		);
+	}
+
+	/* The week's stories (1.9.0): scope-aware like every post count, outside
+	 * the memo (read-your-writes right after publishing). The count is exact;
+	 * the list stops at 8 — the card beside the chart has room for about that,
+	 * and the count says when there are more. */
+	$week_posts    = (int) $wpdb->get_var( $wpdb->prepare( $sql, array_merge( array( $week_start ), $own_params ) ) );
+	$week_list     = array();
+	$week_post_day = array();
+	if ( $week_posts > 0 ) {
+		$wp_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT DATE(post_date) d, COUNT(*) n FROM $T_POSTS
+				 WHERE post_type = 'post' AND post_status = 'publish' AND post_date >= %s$own_sql
+				 GROUP BY DATE(post_date)",
+				array_merge( array( $week_start ), $own_params )
+			)
+		);
+		foreach ( (array) $wp_rows as $row ) {
+			$week_post_day[ (string) $row->d ] = (int) $row->n;
+		}
+	}
+	if ( $week_posts > 0 ) {
+		$w_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT ID, post_title, post_author, post_date FROM $T_POSTS
+				 WHERE post_type = 'post' AND post_status = 'publish' AND post_date >= %s$own_sql
+				 ORDER BY post_date DESC, ID DESC LIMIT 8",
+				array_merge( array( $week_start ), $own_params )
+			)
+		);
+		$w_authors = array();
+		foreach ( (array) $w_rows as $row ) {
+			$w_authors[] = (int) $row->post_author;
+		}
+		$w_names = ams_fast_author_names( ams_fast_id_list( $w_authors ) );
+		foreach ( (array) $w_rows as $row ) {
+			$aid         = (int) $row->post_author;
+			$week_list[] = array(
+				'id'         => (int) $row->ID,
+				'title'      => (string) $row->post_title,
+				'authorName' => isset( $w_names[ $aid ] ) ? $w_names[ $aid ] : '',
+				'date'       => str_replace( ' ', 'T', (string) $row->post_date ),
+			);
+		}
+	}
+	/* The week card's rows look like the ranked cards' rows (1.11.2): a
+	 * thumbnail, the desk names, and the views each story has had since the
+	 * week began (every story here was published this week, so that is all of
+	 * its views). Outside the memo, like the list itself. Three small queries
+	 * over at most 8 ids. `views` is null when WPP's summary table is absent,
+	 * so the card can tell "no data" from "0 views". */
+	if ( $week_list ) {
+		$wk_ids = array();
+		foreach ( $week_list as $item ) {
+			$wk_ids[] = (int) $item['id'];
+		}
+		$wk_ids    = ams_fast_id_list( $wk_ids );
+		$wk_desks  = array();
+		$wk_terms  = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT tr.object_id, t.name
+				 FROM $T_TERMREL tr
+				 INNER JOIN $T_TERMTAX tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+				 INNER JOIN $T_TERMS t ON t.term_id = tt.term_id
+				 WHERE tr.object_id IN (" . ams_fast_placeholders( $wk_ids ) . ") AND tt.taxonomy = 'category'
+				 ORDER BY t.name ASC",
+				$wk_ids
+			)
+		);
+		foreach ( (array) $wk_terms as $row ) {
+			$wk_desks[ (int) $row->object_id ][] = (string) $row->name;
+		}
+		$wk_views = array();
+		if ( $has_summary ) {
+			$wk_view_rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT postid, SUM(pageviews) v FROM $summary_table
+					 WHERE postid IN (" . ams_fast_placeholders( $wk_ids ) . ') AND view_datetime >= %s
+					 GROUP BY postid',
+					array_merge( $wk_ids, array( $week_start ) )
+				)
+			);
+			foreach ( (array) $wk_view_rows as $row ) {
+				$wk_views[ (int) $row->postid ] = (int) $row->v;
+			}
+		}
+		$wk_thumbs = ams_fast_thumbnail_urls( $wk_ids, array( 'thumbnail', 'medium' ) );
+		foreach ( $week_list as $i => $item ) {
+			$id                                = (int) $item['id'];
+			$week_list[ $i ]['categoryNames'] = isset( $wk_desks[ $id ] ) ? $wk_desks[ $id ] : array();
+			$week_list[ $i ]['thumb']         = isset( $wk_thumbs[ $id ] ) ? $wk_thumbs[ $id ] : '';
+			$week_list[ $i ]['views']         = $has_summary ? ( isset( $wk_views[ $id ] ) ? $wk_views[ $id ] : 0 ) : null;
+		}
+	}
+	$ms_today = ams_fast_ms( microtime( true ) - $t0 );
 
 	/* ---- recent activity: the whole edit stream, posts AND programs ----
 	 *
@@ -1450,6 +1719,14 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 				'scope'     => $scope,
 				'range'     => $days,
 				'custom'    => $custom ? array( 'from' => $c_from, 'to' => $c_to ) : null,
+				// 1.12.0, additive: the chart's grouping unit, the first day
+				// the book has NOT reached yet (null = every day is real),
+				// where the ranked lists start on a long window, and the
+				// oldest day WPP has a view for (the date picker's floor).
+				'unit'          => ams_fast_chart_unit( $series_days ),
+				'pendingBefore' => $pending_before,
+				'rankFrom'      => $rank_from,
+				'viewsSince'    => $views_since,
 				'hasViews'  => $has_views,
 				'kpi'       => $kpi,
 				'series'    => $series,
@@ -1462,6 +1739,16 @@ function ams_fast_res_dashboard( array $user, array $caps ) {
 					'viewsPrevSameTime' => $y_views,
 					'posts'             => $posts_today,
 					'topHour'           => $top_hour,
+					'hours'             => $has_summary ? $today_hours : null,
+				),
+				'week'      => array(
+					'from'    => $week_from,
+					'to'      => $week_to,
+					'views'   => $week_views,
+					'posts'   => $week_posts,
+					'stories' => $week_list,
+					// Mon..Sun, always 7; days still to come are zeros (1.10.0).
+					'days'    => ams_fast_fill_days( $week_from, 7, $week_by_day, $week_post_day ),
 				),
 				'recent'    => $recent,
 			),
@@ -1552,11 +1839,614 @@ function ams_fast_wpp_attach_names( $ranked ) {
 	foreach ( (array) $term_rows as $row ) {
 		$desks[ (int) $row->object_id ][] = (string) $row->name;
 	}
+	// The ranked cards show a thumbnail in place of the old share bar (1.10.0).
+	// Resolved here, outside every memo, so a changed featured image shows at
+	// once. Two queries for the whole list (ams_fast_thumbnail_urls).
+	$thumbs = ams_fast_thumbnail_urls( $post_ids, array( 'thumbnail', 'medium' ) );
 	foreach ( $ranked as $i => $row ) {
 		$ranked[ $i ]['authorName']    = isset( $names[ $row['author'] ] ) ? $names[ $row['author'] ] : '';
 		$ranked[ $i ]['categoryNames'] = isset( $desks[ $row['id'] ] ) ? $desks[ $row['id'] ] : array();
+		$ranked[ $i ]['thumb']         = isset( $thumbs[ $row['id'] ] ) ? $thumbs[ $row['id'] ] : '';
 	}
 	return $ranked;
+}
+
+/* ===========================================================================
+ * THE DAILY-VIEWS BOOK (1.12.0) — one row per finished day
+ * ---------------------------------------------------------------------------
+ * WHY: WPP's summary table holds about ONE ROW PER PAGE VIEW (measured
+ * 2026-11-11 on infotainment: 7.2 million rows back to 2021-06-01; 106,598
+ * rows for 106,598 views over 30 days). Its view_datetime index finds the
+ * rows, but pageviews is not in that index, so every row is still opened: 90
+ * days took 1.3-2.8 s and a year was the 57-second probe. A finished day's
+ * totals never change, so they are added up ONCE and written here:
+ *
+ *   {prefix}ams_daily_views (day PK, site_views, article_views,
+ *                            program_views, computed_at UTC)
+ *
+ *   site_views    — every tracked type, like the `views` series
+ *   article_views — PUBLISHED posts only, like `articleViews` (status as of
+ *                   the day the row was written: unpublishing an old article
+ *                   later does not reach back into the book)
+ *   program_views — movie / tv_show / episode, any status, like dash-programs
+ *
+ * WHO WRITES IT: this file, which is otherwise SELECT-only, and only this
+ * table. The plugin is installed but never activated, so there is no
+ * WP-Cron hook to hang a job on; instead every dashboard / dash-programs
+ * request registers ams_fast_book_after_response(), which sends the reply
+ * first (fastcgi_finish_request) and then spends up to 20 s filling the book,
+ * under a Redis lock so two loads never fill at once. Order: the last two
+ * finished days (re-done hourly, since WPP can write a view a little after
+ * it happened), any gap since the newest row, then history newest first,
+ * 30 days per batch. A full five-year backfill is a handful of dashboard
+ * loads. Without PHP-FPM (no fastcgi_finish_request) nothing is filled and
+ * long windows report every past day as pending.
+ *
+ * WHO READS IT: only windows past 90 days (`long`). Presets and custom
+ * windows up to 90 days keep the live path they always had, so a missing or
+ * half-built book can never change them.
+ * ======================================================================== */
+
+function ams_fast_book_table() {
+	global $wpdb;
+	return $wpdb->prefix . 'ams_daily_views';
+}
+
+/** The book's oldest and newest day, array(min, max); nulls when the table is
+ *  missing or empty. Read fresh every time: a PK lookup at both ends. */
+function ams_fast_book_bounds() {
+	global $wpdb;
+	$t = ams_fast_book_table();
+	if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) !== $t ) {
+		return array( null, null );
+	}
+	$row = $wpdb->get_row( "SELECT MIN(day) a, MAX(day) b FROM $t" );
+	return array( $row && $row->a ? (string) $row->a : null, $row && $row->b ? (string) $row->b : null );
+}
+
+/** The oldest day WPP has a view for (Y-m-d), or null. MIN() on the indexed
+ *  column is ~8 ms; memoised for an hour anyway. */
+function ams_fast_views_since( $summary_table ) {
+	global $wpdb;
+	$cached = ams_fast_cache_get( 'wpp:since:v1', $hit );
+	if ( $hit && is_string( $cached ) ) {
+		return '' === $cached ? null : $cached;
+	}
+	$v = (string) $wpdb->get_var( "SELECT DATE(MIN(view_datetime)) FROM $summary_table" );
+	ams_fast_cache_set( 'wpp:since:v1', $v, 3600 );
+	return '' === $v ? null : $v;
+}
+
+/** Live per-day sums over [$from_d 00:00, $to_excl_d 00:00), site clock, as
+ *  array(Y-m-d => views). $kind: 'site' | 'articles' | 'programs' — the same
+ *  three filters the book stores and the live charts use. */
+function ams_fast_live_daily( $summary_table, $from_d, $to_excl_d, $kind ) {
+	global $wpdb, $T_POSTS;
+	if ( 'site' === $kind ) {
+		$sql = "SELECT DATE(view_datetime) d, SUM(pageviews) v FROM $summary_table
+			 WHERE view_datetime >= %s AND view_datetime < %s GROUP BY DATE(view_datetime)";
+	} else {
+		$where = 'articles' === $kind
+			? "p.post_type = 'post' AND p.post_status = 'publish'"
+			: "p.post_type IN ('movie','tv_show','episode')";
+		$sql   = "SELECT DATE(s.view_datetime) d, SUM(s.pageviews) v FROM $summary_table s
+			 INNER JOIN $T_POSTS p ON p.ID = s.postid
+			 WHERE $where AND s.view_datetime >= %s AND s.view_datetime < %s
+			 GROUP BY DATE(s.view_datetime)";
+	}
+	$out  = array();
+	$rows = $wpdb->get_results( $wpdb->prepare( $sql, $from_d . ' 00:00:00', $to_excl_d . ' 00:00:00' ) );
+	foreach ( (array) $rows as $row ) {
+		$out[ (string) $row->d ] = (int) $row->v;
+	}
+	return $out;
+}
+
+/** One chart's days for a LONG window, array(by_day, pending_before).
+ *    - finished days come from the book;
+ *    - finished days newer than the book's newest row (nobody has opened the
+ *      dashboard since) are summed live, the newest AMS_FAST_LIVE_GAP of them;
+ *    - today is summed live (memoised 2 minutes);
+ *    - days older than the book's oldest row are NOT READY: pending_before is
+ *      the first day that is, so the frontend can say so instead of drawing
+ *      zeros that read as no traffic. Days before WPP's first view ($since)
+ *      are real zeros and never pending. */
+function ams_fast_book_series( $summary_table, $from, $to, $today_d, $kind, $since ) {
+	global $wpdb;
+	$col     = 'site' === $kind ? 'site_views' : ( 'articles' === $kind ? 'article_views' : 'program_views' );
+	$by_day  = array();
+	$ready   = null;
+	$past_to = min( $to, ams_fast_ymd_add( $today_d, -1 ) );
+
+	if ( $from <= $past_to ) {
+		list( $min, $max ) = ams_fast_book_bounds();
+		if ( null !== $min ) {
+			$t    = ams_fast_book_table();
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT day, $col v FROM $t WHERE day >= %s AND day <= %s", $from, $past_to ) );
+			foreach ( (array) $rows as $row ) {
+				$by_day[ (string) $row->day ] = (int) $row->v;
+			}
+			$ready = $min;
+		}
+		// Finished days the book has not reached at the NEW end.
+		$gap_lo = null === $max ? $from : max( $from, ams_fast_ymd_add( $max, 1 ) );
+		if ( $gap_lo <= $past_to ) {
+			$live_lo = max( $gap_lo, ams_fast_ymd_add( $past_to, -( AMS_FAST_LIVE_GAP - 1 ) ) );
+			$by_day  = array_merge( $by_day, ams_fast_live_daily( $summary_table, $live_lo, ams_fast_ymd_add( $past_to, 1 ), $kind ) );
+			if ( null === $min ) {
+				// Empty book: only what was just summed live is real.
+				$ready = $live_lo;
+			}
+		}
+	}
+
+	if ( $to >= $today_d ) {
+		$key    = 'wpp:today:v1:' . $kind . ':' . $today_d;
+		$cached = ams_fast_cache_get( $key, $hit );
+		if ( $hit && is_array( $cached ) ) {
+			$today_v = $cached;
+		} else {
+			$today_v = ams_fast_live_daily( $summary_table, $today_d, ams_fast_ymd_add( $today_d, 1 ), $kind );
+			ams_fast_cache_set( $key, $today_v, 120 );
+		}
+		$by_day = array_merge( $by_day, $today_v );
+	}
+
+	$first_real = null === $since ? $from : max( $from, $since );
+	$pending    = ( null !== $ready && $ready > $first_real && $first_real <= $past_to ) ? $ready : null;
+	return array( $by_day, $pending );
+}
+
+/** Ask for a fill after this request's reply (once per request). */
+function ams_fast_book_schedule() {
+	static $done = false;
+	if ( $done ) {
+		return;
+	}
+	$done = true;
+	register_shutdown_function( 'ams_fast_book_after_response' );
+}
+
+/** Runs at shutdown, i.e. after ams_fast_out() has echoed the reply and
+ *  exited. Hands the reply to the browser first, then fills the book. */
+function ams_fast_book_after_response() {
+	if ( ! function_exists( 'fastcgi_finish_request' ) ) {
+		return;
+	}
+	$idle = ams_fast_cache_get( 'book:idle:v1', $hit );
+	if ( $hit && $idle ) {
+		return; // Nothing to do in the last 10 minutes.
+	}
+	$lock = AMS_FAST_CACHE_VER . ':book:lock';
+	if ( function_exists( 'wp_cache_add' ) && ! wp_cache_add( $lock, 1, AMS_FAST_CACHE_GROUP, 90 ) ) {
+		return; // Another request is filling right now.
+	}
+	fastcgi_finish_request();
+	ignore_user_abort( true );
+	@set_time_limit( 60 );
+	try {
+		ams_fast_book_fill( 20.0 );
+	} catch ( Throwable $e ) {
+		error_log( '[ams-fast] book fill: ' . $e->getMessage() );
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $lock, AMS_FAST_CACHE_GROUP );
+	}
+}
+
+/** Fill the book for up to $budget seconds (see the section header). */
+function ams_fast_book_fill( $budget ) {
+	global $wpdb;
+	$t0      = microtime( true );
+	$summary = $wpdb->prefix . 'popularpostssummary';
+	if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $summary ) ) !== $summary ) {
+		return;
+	}
+	$t = ams_fast_book_table();
+	$wpdb->query(
+		"CREATE TABLE IF NOT EXISTS $t (
+			day DATE NOT NULL,
+			site_views BIGINT UNSIGNED NOT NULL DEFAULT 0,
+			article_views BIGINT UNSIGNED NOT NULL DEFAULT 0,
+			program_views BIGINT UNSIGNED NOT NULL DEFAULT 0,
+			computed_at DATETIME NOT NULL,
+			PRIMARY KEY (day)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+	);
+	if ( $wpdb->last_error ) {
+		error_log( '[ams-fast] book table: ' . $wpdb->last_error );
+		return;
+	}
+
+	$today     = ( new DateTimeImmutable( 'now', ams_fast_site_tz() ) )->format( 'Y-m-d' );
+	$yesterday = ams_fast_ymd_add( $today, -1 );
+	$since     = ams_fast_views_since( $summary );
+	list( $min, $max ) = ams_fast_book_bounds();
+	$fresh     = ams_fast_cache_get( 'book:fresh:v1', $hit );
+	$refresh   = ! ( $hit && $fresh === $yesterday );
+
+	$plan = ams_fast_book_plan( $since, $yesterday, $min, $max, $refresh );
+	if ( ! $plan ) {
+		ams_fast_cache_set( 'book:idle:v1', 1, 600 );
+		return;
+	}
+	foreach ( $plan as $i => $range ) {
+		if ( microtime( true ) - $t0 > $budget ) {
+			break;
+		}
+		list( $lo, $hi ) = $range;
+		$end   = ams_fast_ymd_add( $hi, 1 );
+		$site  = ams_fast_live_daily( $summary, $lo, $end, 'site' );
+		$arts  = ams_fast_live_daily( $summary, $lo, $end, 'articles' );
+		$progs = ams_fast_live_daily( $summary, $lo, $end, 'programs' );
+		$now   = gmdate( 'Y-m-d H:i:s' );
+		$vals  = array();
+		$args  = array();
+		for ( $d = $lo; $d <= $hi; $d = ams_fast_ymd_add( $d, 1 ) ) {
+			$vals[] = '(%s, %d, %d, %d, %s)';
+			array_push(
+				$args,
+				$d,
+				isset( $site[ $d ] ) ? $site[ $d ] : 0,
+				isset( $arts[ $d ] ) ? $arts[ $d ] : 0,
+				isset( $progs[ $d ] ) ? $progs[ $d ] : 0,
+				$now
+			);
+		}
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO $t (day, site_views, article_views, program_views, computed_at) VALUES " . implode( ', ', $vals ) . '
+				 ON DUPLICATE KEY UPDATE site_views = VALUES(site_views), article_views = VALUES(article_views),
+				 program_views = VALUES(program_views), computed_at = VALUES(computed_at)',
+				$args
+			)
+		);
+		if ( 0 === $i && $refresh && ! $wpdb->last_error ) {
+			ams_fast_cache_set( 'book:fresh:v1', $yesterday, 3600 );
+		}
+	}
+}
+
+/* ===========================================================================
+ * RESOURCE: dash-programs — the dashboard's Programs section (1.9.0)
+ * ---------------------------------------------------------------------------
+ * Program views per day (the program chart) and the most-watched programs
+ * (the list beside it), over ?days=7|30|90 or a custom ?from/?to — the same
+ * window rules as `dashboard`, but its OWN request, because the program chart
+ * has its own period switch and flipping it must not re-cost the article side.
+ *
+ * "Program views" = WPP rows whose post is a movie, tv_show or episode, any
+ * status. The ranking folds those into programs (ams_fast_program_rollup()).
+ * Views are site-wide for every caller, like the dashboard's pageviews: they
+ * describe published content. Both view queries are memoised together for 5
+ * minutes; titles and the episode -> show links are read fresh every time, so
+ * a renamed program shows its new name at once.
+ * ======================================================================== */
+
+function ams_fast_res_dash_programs( array $user ) {
+	global $wpdb, $T_POSTS, $T_POSTMETA, $AMS_FAST_BOOT_MS;
+
+	$days  = ams_fast_clamp_days( ams_fast_int_param( 'days', 30 ) );
+	$tz    = ams_fast_site_tz();
+	$today = new DateTimeImmutable( 'now', $tz );
+
+	list( $c_from, $c_to ) = ams_fast_custom_range( ams_fast_param( 'from' ), ams_fast_param( 'to' ), $today, AMS_FAST_MAX_SPAN );
+	$custom   = null !== $c_from;
+	// LONG window (1.12.0): the chart from the book, Most watched over the
+	// window's last 90 days (the same split as `dashboard`).
+	$long      = $custom && ams_fast_span_days( $c_from, $c_to ) > 90;
+	$rank_from = $long ? max( $c_from, ams_fast_ymd_add( $c_to, -89 ) ) : null;
+	$start_d  = $custom ? $c_from : $today->modify( '-' . ( $days - 1 ) . ' days' )->format( 'Y-m-d' );
+	$n_days   = $custom ? ams_fast_span_days( $c_from, $c_to ) : $days;
+	$end_excl = $custom
+		? DateTimeImmutable::createFromFormat( '!Y-m-d', $c_to, $tz )->modify( '+1 day' )->format( 'Y-m-d' ) . ' 00:00:00'
+		: null;
+	// On a long window the ONE scan below covers only the ranking's 90 days.
+	$scan_from = $long ? $rank_from : $start_d;
+	$bounds    = null !== $end_excl ? array( $scan_from . ' 00:00:00', $end_excl ) : array( $scan_from . ' 00:00:00' );
+	$until     = null !== $end_excl ? ' AND s.view_datetime < %s' : '';
+
+	$summary_table = $wpdb->prefix . 'popularpostssummary';
+	$has_summary   = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $summary_table ) ) === $summary_table );
+	$views_since   = $has_summary ? ams_fast_views_since( $summary_table ) : null;
+	$pending_before = null;
+	if ( $has_summary ) {
+		ams_fast_book_schedule();
+	}
+
+	$t0       = microtime( true );
+	$by_day   = array();
+	$per_post = array();
+	if ( $has_summary ) {
+		$key    = 'wpp:programs:v1:' . ( $custom ? 'c:' . $scan_from . ':' . $c_to : $days );
+		$cached = ams_fast_cache_get( $key, $hit );
+		if ( $hit && is_array( $cached ) && 2 === count( $cached ) ) {
+			list( $by_day, $per_post ) = $cached;
+		} else {
+			/* ONE scan (1.11.1). 1.9-1.11.0 ran two joins over the window — one
+			 * grouped by day, one by post — and at 90 days the pair outran the
+			 * frontend's patience (owner report 2026-11-10: 30 days fine, 90
+			 * days failed). Grouping by day AND post once, then folding both
+			 * ways in PHP, scans the summary table a single time; the result
+			 * is at most days x programs-viewed rows. */
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT DATE(s.view_datetime) d, s.postid, p.post_type, SUM(s.pageviews) v
+					 FROM $summary_table s
+					 INNER JOIN $T_POSTS p ON p.ID = s.postid
+					 WHERE p.post_type IN ('movie','tv_show','episode') AND s.view_datetime >= %s$until
+					 GROUP BY DATE(s.view_datetime), s.postid, p.post_type",
+					$bounds
+				)
+			);
+			$post_sum = array();
+			foreach ( (array) $rows as $row ) {
+				$d   = (string) $row->d;
+				$pid = (int) $row->postid;
+				$v   = (int) $row->v;
+				$by_day[ $d ] = ( isset( $by_day[ $d ] ) ? $by_day[ $d ] : 0 ) + $v;
+				if ( ! isset( $post_sum[ $pid ] ) ) {
+					$post_sum[ $pid ] = array( 'id' => $pid, 'type' => (string) $row->post_type, 'views' => 0 );
+				}
+				$post_sum[ $pid ]['views'] += $v;
+			}
+			$per_post = array_values( $post_sum );
+			ams_fast_cache_set( $key, array( $by_day, $per_post ), AMS_FAST_TTL_REFERENCE );
+		}
+	}
+	$ms_views = ams_fast_ms( microtime( true ) - $t0 );
+
+	if ( $has_summary && $long ) {
+		// The scan's by-day covers only the ranking's 90 days; the chart
+		// wants the whole window, which the book has.
+		list( $by_day, $pending_before ) = ams_fast_book_series( $summary_table, $c_from, $c_to, $today->format( 'Y-m-d' ), 'programs', $views_since );
+	}
+
+	$t0    = microtime( true );
+	$top   = null;
+	$total = null;
+	if ( $has_summary ) {
+		$top   = ams_fast_rank_programs( $per_post, 5 );
+		$total = array_sum( $by_day );
+	}
+	$ms_rank = ams_fast_ms( microtime( true ) - $t0 );
+
+	ams_fast_out(
+		200,
+		array(
+			'ok'       => true,
+			'resource' => 'dash-programs',
+			'user'     => array( 'id' => (int) $user['id'] ),
+			'data'     => array(
+				'range'    => $days,
+				'custom'   => $custom ? array( 'from' => $c_from, 'to' => $c_to ) : null,
+				// 1.12.0, additive — same meanings as on `dashboard`.
+				'unit'          => ams_fast_chart_unit( $n_days ),
+				'pendingBefore' => $pending_before,
+				'rankFrom'      => $rank_from,
+				'viewsSince'    => $views_since,
+				'hasViews' => $has_summary,
+				'series'   => ams_fast_fill_days( $start_d, $n_days, $by_day, array() ),
+				'total'    => $total,
+				'top'      => $top,
+			),
+			'ms'       => array( 'boot' => $AMS_FAST_BOOT_MS, 'rows' => $ms_views, 'extras' => $ms_rank ),
+		)
+	);
+}
+
+/** Rank per-post program views into programs, with posters (1.10.0). Reads
+ *  the links the roll-up needs — episode -> show, movie -> show, the titles —
+ *  fresh every call (cheap, and a renamed program shows its new name at once),
+ *  then the poster of each ranked row: the movie's, or the show's for a show
+ *  no movie points at. Shared by `dash-programs` and `dash-day`. */
+function ams_fast_rank_programs( array $per_post, $limit ) {
+	global $wpdb, $T_POSTS, $T_POSTMETA;
+
+	$episode_ids = array();
+	foreach ( $per_post as $row ) {
+		if ( 'episode' === $row['type'] ) {
+			$episode_ids[] = $row['id'];
+		}
+	}
+	$episode_ids  = ams_fast_id_list( $episode_ids );
+	$episode_show = array();
+	if ( $episode_ids ) {
+		$meta_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT post_id, meta_value FROM $T_POSTMETA
+				 WHERE meta_key = '_tv_show_id' AND post_id IN (" . ams_fast_placeholders( $episode_ids ) . ')',
+				$episode_ids
+			)
+		);
+		foreach ( (array) $meta_rows as $row ) {
+			$episode_show[ (int) $row->post_id ] = (int) $row->meta_value;
+		}
+	}
+
+	$movies     = array();
+	$movie_rows = $wpdb->get_results(
+		"SELECT p.ID, p.post_title, m.meta_value show_id FROM $T_POSTS p
+		 LEFT JOIN $T_POSTMETA m ON m.post_id = p.ID AND m.meta_key = '_khi_tv_show_id'
+		 WHERE p.post_type = 'movie' AND p.post_status = 'publish'"
+	);
+	foreach ( (array) $movie_rows as $row ) {
+		$movies[ (int) $row->ID ] = array( 'title' => (string) $row->post_title, 'showId' => (int) $row->show_id );
+	}
+
+	$show_titles = array();
+	$show_rows   = $wpdb->get_results(
+		"SELECT ID, post_title FROM $T_POSTS WHERE post_type = 'tv_show' AND post_status = 'publish'"
+	);
+	foreach ( (array) $show_rows as $row ) {
+		$show_titles[ (int) $row->ID ] = (string) $row->post_title;
+	}
+
+	$ranked    = ams_fast_program_rollup( $per_post, $episode_show, $movies, $show_titles, $limit );
+	$owner_ids = array();
+	foreach ( $ranked as $row ) {
+		$owner_ids[] = $row['id'] > 0 ? $row['id'] : $row['showId'];
+	}
+	$posters = ams_fast_thumbnail_urls( $owner_ids, array( 'medium', 'thumbnail' ) );
+	foreach ( $ranked as $i => $row ) {
+		$owner                 = $row['id'] > 0 ? $row['id'] : $row['showId'];
+		$ranked[ $i ]['thumb'] = isset( $posters[ $owner ] ) ? $posters[ $owner ] : '';
+	}
+	return $ranked;
+}
+
+/* ===========================================================================
+ * RESOURCE: dash-day — one day of a dashboard chart, broken down (1.10.0)
+ * ---------------------------------------------------------------------------
+ * Clicking a day on the article or the program chart opens this.
+ *   ?d=Y-m-d (site-local; not in the future, at most AMS_FAST_MAX_SPAN days back)
+ *   ?kind=articles -> `read`: the 20 most-read articles that day (any age),
+ *                     `published`: the stories published that day, each with
+ *                     its views that day (scope-aware, like the chart's bars)
+ *   ?kind=programs -> `programs`: every program watched that day, ranked,
+ *                     episodes folded in (up to 50)
+ * One day is a small slice of WPP's summary table, so these are cheap; the
+ * view sums are still memoised (5 minutes, 2 for today).
+ * ======================================================================== */
+
+function ams_fast_res_dash_day( array $user, array $caps ) {
+	global $wpdb, $T_POSTS, $AMS_FAST_BOOT_MS;
+
+	$tz    = ams_fast_site_tz();
+	$today = new DateTimeImmutable( 'now', $tz );
+	$d     = ams_fast_param( 'd' );
+	$kind  = 'programs' === ams_fast_param( 'kind' ) ? 'programs' : 'articles';
+	$day   = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $d ) ? DateTimeImmutable::createFromFormat( '!Y-m-d', $d, $tz ) : false;
+	// 400 days until 1.12.0; a long chart window reaches back years, and one
+	// day is a small slice of the summary table at any age.
+	if ( ! $day || $day->format( 'Y-m-d' ) !== $d || $d > $today->format( 'Y-m-d' ) || $d < $today->modify( '-' . AMS_FAST_MAX_SPAN . ' days' )->format( 'Y-m-d' ) ) {
+		ams_fast_fail( 400, 'bad_day', 'd must be a real Y-m-d, not in the future, at most ' . AMS_FAST_MAX_SPAN . ' days back' );
+	}
+	$from = $d . ' 00:00:00';
+	$to   = $day->modify( '+1 day' )->format( 'Y-m-d' ) . ' 00:00:00';
+	$ttl  = $d === $today->format( 'Y-m-d' ) ? 120 : AMS_FAST_TTL_REFERENCE;
+
+	$summary_table = $wpdb->prefix . 'popularpostssummary';
+	$has_summary   = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $summary_table ) ) === $summary_table );
+
+	$t0  = microtime( true );
+	$out = array( 'd' => $d, 'kind' => $kind, 'hasViews' => $has_summary );
+
+	if ( 'programs' === $kind ) {
+		$per_post = array();
+		if ( $has_summary ) {
+			$cached = ams_fast_cache_get( 'wpp:day:p:' . $d, $hit );
+			if ( $hit && is_array( $cached ) ) {
+				$per_post = $cached;
+			} else {
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT s.postid, p.post_type, SUM(s.pageviews) v
+						 FROM $summary_table s
+						 INNER JOIN $T_POSTS p ON p.ID = s.postid
+						 WHERE p.post_type IN ('movie','tv_show','episode') AND s.view_datetime >= %s AND s.view_datetime < %s
+						 GROUP BY s.postid, p.post_type",
+						$from,
+						$to
+					)
+				);
+				foreach ( (array) $rows as $row ) {
+					$per_post[] = array( 'id' => (int) $row->postid, 'type' => (string) $row->post_type, 'views' => (int) $row->v );
+				}
+				ams_fast_cache_set( 'wpp:day:p:' . $d, $per_post, $ttl );
+			}
+		}
+		$out['programs'] = $has_summary ? ams_fast_rank_programs( $per_post, 50 ) : array();
+		// Every program-type view that day (1.11.0), so the dialog can show
+		// what the ranked list leaves out — orphan episodes, drafts — and the
+		// list visibly adds up to the chart's number.
+		$out['programsTotal'] = $has_summary ? array_sum( array_column( $per_post, 'views' ) ) : null;
+	} else {
+		/* most read that day: the same ranking as Top stories, bounded to the day */
+		$read       = array();
+		$read_total = null;
+		if ( $has_summary ) {
+			$cached = ams_fast_cache_get( 'wpp:day:a2:' . $d, $hit );
+			if ( $hit && is_array( $cached ) && 2 === count( $cached ) ) {
+				list( $read, $read_total ) = $cached;
+			} else {
+				$read = ams_fast_wpp_ranked( $summary_table, $from, 20, $to );
+				// Every published article read that day (1.11.0): the list is a
+				// top 20, so the dialog closes it with "+ N other articles".
+				// Same filter as the chart's line, so the two agree exactly.
+				$t_row      = $wpdb->get_row(
+					$wpdb->prepare(
+						"SELECT COUNT(DISTINCT s.postid) n, COALESCE(SUM(s.pageviews),0) v
+						 FROM $summary_table s
+						 INNER JOIN $T_POSTS p ON p.ID = s.postid
+						 WHERE p.post_type = 'post' AND p.post_status = 'publish' AND s.view_datetime >= %s AND s.view_datetime < %s",
+						$from,
+						$to
+					)
+				);
+				$read_total = array( 'count' => (int) $t_row->n, 'views' => (int) $t_row->v );
+				ams_fast_cache_set( 'wpp:day:a2:' . $d, array( $read, $read_total ), $ttl );
+			}
+		}
+
+		/* published that day, scope-aware, oldest first (the day's running order) */
+		$scope      = ams_fast_can( $caps, 'edit_others_posts' ) ? 'all' : 'own';
+		$own_sql    = 'own' === $scope ? ' AND post_author = %d' : '';
+		$own_params = 'own' === $scope ? array( (int) $user['id'] ) : array();
+		$p_rows     = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT ID, post_title, post_author, post_date FROM $T_POSTS
+				 WHERE post_type = 'post' AND post_status = 'publish' AND post_date >= %s AND post_date < %s$own_sql
+				 ORDER BY post_date ASC, ID ASC LIMIT 100",
+				array_merge( array( $from, $to ), $own_params )
+			)
+		);
+		$published = array();
+		$ids       = array();
+		foreach ( (array) $p_rows as $row ) {
+			$ids[] = (int) $row->ID;
+		}
+		$views = array();
+		if ( $ids && $has_summary ) {
+			$v_rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT postid, SUM(pageviews) v FROM $summary_table
+					 WHERE postid IN (" . ams_fast_placeholders( $ids ) . ') AND view_datetime >= %s AND view_datetime < %s
+					 GROUP BY postid',
+					array_merge( $ids, array( $from, $to ) )
+				)
+			);
+			foreach ( (array) $v_rows as $row ) {
+				$views[ (int) $row->postid ] = (int) $row->v;
+			}
+		}
+		foreach ( (array) $p_rows as $row ) {
+			$id          = (int) $row->ID;
+			$published[] = array(
+				'id'     => $id,
+				'title'  => (string) $row->post_title,
+				'views'  => isset( $views[ $id ] ) ? $views[ $id ] : 0,
+				'author' => (int) $row->post_author,
+				'date'   => str_replace( ' ', 'T', (string) $row->post_date ),
+			);
+		}
+
+		$out['scope']     = $scope;
+		$out['readTotal'] = $read_total;
+		$out['read']      = ams_fast_wpp_attach_names( $read ) ?: array();
+		$out['published'] = ams_fast_wpp_attach_names( $published ) ?: array();
+	}
+
+	ams_fast_out(
+		200,
+		array(
+			'ok'       => true,
+			'resource' => 'dash-day',
+			'user'     => array( 'id' => (int) $user['id'] ),
+			'data'     => $out,
+			'ms'       => array( 'boot' => $AMS_FAST_BOOT_MS, 'rows' => ams_fast_ms( microtime( true ) - $t0 ) ),
+		)
+	);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1573,11 +2463,15 @@ function ams_fast_clamp_days( $raw ) {
 
 /** Parse and clamp a custom ?from/?to pair (site-local Y-m-d, INCLUSIVE).
  *  Rules: both must be real dates; `to` is capped at today; the span is capped
- *  at 90 days by moving `from` forward (the same 57-second measurement that
- *  clamps the presets); from > to is unusable. Returns array(from, to) as
- *  Y-m-d strings, or array(null, null) when the pair is absent or unusable —
- *  the caller then falls back to the ?days preset. */
-function ams_fast_custom_range( $from, $to, DateTimeImmutable $today ) {
+ *  at $max_span days by moving `from` forward; from > to is unusable. Returns
+ *  array(from, to) as Y-m-d strings, or array(null, null) when the pair is
+ *  absent or unusable — the caller then falls back to the ?days preset.
+ *
+ *  $max_span is 90 by default: the 57-second measurement that clamps the
+ *  presets, for every caller that sums WPP's summary table live. The two
+ *  chart resources pass AMS_FAST_MAX_SPAN (1.12.0) because a window past 90
+ *  days reads the daily-views book instead (see THE DAILY-VIEWS BOOK). */
+function ams_fast_custom_range( $from, $to, DateTimeImmutable $today, $max_span = 90 ) {
 	foreach ( array( $from, $to ) as $d ) {
 		if ( ! is_string( $d ) || ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $d ) ) {
 			return array( null, null );
@@ -1599,7 +2493,7 @@ function ams_fast_custom_range( $from, $to, DateTimeImmutable $today ) {
 	if ( $f > $t ) {
 		return array( null, null );
 	}
-	$floor = $t->modify( '-89 days' );
+	$floor = $t->modify( '-' . ( max( 1, (int) $max_span ) - 1 ) . ' days' );
 	if ( $f < $floor ) {
 		$f = $floor;
 	}
@@ -1612,6 +2506,64 @@ function ams_fast_span_days( $from, $to ) {
 	$f   = new DateTimeImmutable( $from . ' 00:00:00', $utc );
 	$t   = new DateTimeImmutable( $to . ' 00:00:00', $utc );
 	return (int) $f->diff( $t )->days + 1;
+}
+
+/** Y-m-d plus $n days (negative goes back). Calendar arithmetic in UTC, where
+ *  every day is 24 hours, so no clock change can skip or repeat a date. */
+function ams_fast_ymd_add( $ymd, $n ) {
+	$d = new DateTimeImmutable( $ymd . ' 00:00:00', new DateTimeZone( 'UTC' ) );
+	return $d->modify( ( $n < 0 ? '' : '+' ) . (int) $n . ' days' )->format( 'Y-m-d' );
+}
+
+/** What the daily-views book still needs, as inclusive [from, to] day ranges
+ *  of at most $batch days, in the order to compute them (1.12.0):
+ *    1. the last two finished days again, when $refresh — WPP can write a
+ *       view a little after it happened, so "yesterday" settles a day late;
+ *    2. any gap between the newest day in the book and that pair (nobody
+ *       opened the dashboard for a while);
+ *    3. history, newest first, down to $since (the oldest view WPP has), so
+ *       the ranges people pick most often are ready first.
+ *  $min / $max are the book's oldest and newest days (null when it is empty).
+ *  An empty book always refreshes. Pure: unit-tested in tests.php. */
+function ams_fast_book_plan( $since, $yesterday, $min, $max, $refresh, $batch = 30 ) {
+	$plan = array();
+	if ( ! $since || $since > $yesterday ) {
+		return $plan;
+	}
+	$batch  = max( 1, (int) $batch );
+	$chunks = function ( $lo, $hi ) use ( $batch, &$plan ) {
+		// Newest first: walk down from $hi.
+		while ( $hi >= $lo ) {
+			$from   = max( $lo, ams_fast_ymd_add( $hi, -( $batch - 1 ) ) );
+			$plan[] = array( $from, $hi );
+			$hi     = ams_fast_ymd_add( $from, -1 );
+		}
+	};
+	$settle = max( $since, ams_fast_ymd_add( $yesterday, -1 ) );
+	if ( $refresh || null === $min ) {
+		$plan[] = array( $settle, $yesterday );
+	}
+	if ( null !== $max ) {
+		$gap_lo = max( $since, ams_fast_ymd_add( $max, 1 ) );
+		$gap_hi = ams_fast_ymd_add( $settle, -1 );
+		if ( $gap_lo <= $gap_hi ) {
+			$chunks( $gap_lo, $gap_hi );
+		}
+	}
+	$top = null === $min ? ams_fast_ymd_add( $settle, -1 ) : ams_fast_ymd_add( $min, -1 );
+	if ( $top >= $since ) {
+		$chunks( $since, $top );
+	}
+	return $plan;
+}
+
+/** Which unit a chart of $days days groups by, the same rule the frontend
+ *  draws with (chart-buckets.ts): days up to 92, weeks up to 366, then
+ *  months. Reported in the payload so both sides can be checked against
+ *  each other; nothing here groups. */
+function ams_fast_chart_unit( $days ) {
+	$days = (int) $days;
+	return $days <= 92 ? 'day' : ( $days <= 366 ? 'week' : 'month' );
 }
 
 /** "+07:00" for 7, "-03:30" for -3.5 — the DateTimeZone-parsable spelling of
@@ -1693,6 +2645,90 @@ function ams_fast_tail_sums( array $series, $window, $field ) {
 		return array( $current, null );
 	}
 	return array( $current, $sum( $n - ( $window * 2 ), $window ) );
+}
+
+/** The calendar week holding $today, Monday to Sunday (owner rule 2026-11-10:
+ *  the dashboard counts weeks Mon-Sun, not a rolling 7 days). Worked out from
+ *  the ISO weekday rather than strtotime('monday this week'), whose answer on
+ *  a Sunday has differed between PHP versions. Returns array(monday, sunday)
+ *  as Y-m-d strings on $today's own clock. */
+function ams_fast_week_bounds( DateTimeImmutable $today ) {
+	$dow    = (int) $today->format( 'N' ); // 1 = Monday ... 7 = Sunday
+	$monday = $today->modify( '-' . ( $dow - 1 ) . ' days' );
+	return array( $monday->format( 'Y-m-d' ), $monday->modify( '+6 days' )->format( 'Y-m-d' ) );
+}
+
+/** Fold per-post view totals into per-PROGRAM totals (1.9.0).
+ *
+ *  A program, as the admin's Programs screen lists it, is a published MasVideos
+ *  `movie`. Its episodes hang off a separate `tv_show` post: the movie points
+ *  at it through `_khi_tv_show_id`, each episode through `_tv_show_id`. So a
+ *  program's views = its movie page + its tv_show page + every episode of that
+ *  show. A tv_show no published movie points at still ranks, under its own
+ *  title with id 0 (nothing in the admin to open). Views on an episode with no
+ *  show, a draft movie, or a show that is not published fall out of the
+ *  ranking (they still count in the program chart's daily line).
+ *
+ *  $views        list of array('id' => int, 'type' => movie|tv_show|episode, 'views' => int)
+ *  $episode_show episode id => tv_show id
+ *  $movies       movie id => array('title' => string, 'showId' => int), published only
+ *  $show_titles  tv_show id => title, published only
+ *
+ *  Returns at most $limit rows of array('id', 'showId', 'title', 'views'),
+ *  most viewed first; ties go to the title so the order is stable. */
+function ams_fast_program_rollup( array $views, array $episode_show, array $movies, array $show_titles, $limit ) {
+	ksort( $movies ); // two movies on one show: the older (lower id) one owns it
+	$show_to_movie = array();
+	foreach ( $movies as $mid => $m ) {
+		$sid = isset( $m['showId'] ) ? (int) $m['showId'] : 0;
+		if ( $sid > 0 && ! isset( $show_to_movie[ $sid ] ) ) {
+			$show_to_movie[ $sid ] = (int) $mid;
+		}
+	}
+
+	$totals = array();
+	foreach ( $views as $row ) {
+		$id   = (int) $row['id'];
+		$type = (string) $row['type'];
+		$key  = null;
+		if ( 'movie' === $type ) {
+			$key = isset( $movies[ $id ] ) ? 'm:' . $id : null;
+		} else {
+			$sid = 'tv_show' === $type ? $id : ( isset( $episode_show[ $id ] ) ? (int) $episode_show[ $id ] : 0 );
+			if ( $sid > 0 ) {
+				if ( isset( $show_to_movie[ $sid ] ) ) {
+					$key = 'm:' . $show_to_movie[ $sid ];
+				} elseif ( isset( $show_titles[ $sid ] ) ) {
+					$key = 's:' . $sid;
+				}
+			}
+		}
+		if ( null !== $key ) {
+			$totals[ $key ] = ( isset( $totals[ $key ] ) ? $totals[ $key ] : 0 ) + (int) $row['views'];
+		}
+	}
+
+	$ranked = array();
+	foreach ( $totals as $key => $total ) {
+		$num = (int) substr( $key, 2 );
+		if ( 'm' === $key[0] ) {
+			$ranked[] = array(
+				'id'     => $num,
+				'showId' => (int) $movies[ $num ]['showId'],
+				'title'  => (string) $movies[ $num ]['title'],
+				'views'  => $total,
+			);
+		} else {
+			$ranked[] = array( 'id' => 0, 'showId' => $num, 'title' => (string) $show_titles[ $num ], 'views' => $total );
+		}
+	}
+	usort(
+		$ranked,
+		function ( $a, $b ) {
+			return $b['views'] === $a['views'] ? strcmp( $a['title'], $b['title'] ) : $b['views'] - $a['views'];
+		}
+	);
+	return array_slice( $ranked, 0, max( 0, (int) $limit ) );
 }
 
 /* ===========================================================================
@@ -2062,7 +3098,9 @@ function ams_fast_res_media( array $user, array $caps ) {
 			'title'      => (string) $row->post_title,
 			'date'       => str_replace( ' ', 'T', (string) $row->post_date ),
 			'url'        => ams_fast_attachment_url( $meta, $local_base, $how, array() ),
-			'thumb'      => ams_fast_attachment_url( $meta, $local_base, $how, array( 'thumbnail', 'medium' ) ),
+			// 768px first (1.12.1): the Media grid's tiles are ~330 css px,
+			// so the 150px `thumbnail` drew 4x blown up on a 2x screen.
+			'thumb'      => ams_fast_attachment_url( $meta, $local_base, $how, array( 'medium_large', 'large', 'medium', 'thumbnail' ) ),
 			'mime'       => (string) $row->post_mime_type,
 			'type'       => ams_fast_media_type( $row->post_mime_type ),
 			'width'      => isset( $data['width'] ) ? (int) $data['width'] : 0,
@@ -4316,6 +5354,14 @@ try {
 
 		case 'dashboard':
 			ams_fast_res_dashboard( $ams_fast_user, $ams_fast_auth['caps'] );
+			break;
+
+		case 'dash-programs':
+			ams_fast_res_dash_programs( $ams_fast_user );
+			break;
+
+		case 'dash-day':
+			ams_fast_res_dash_day( $ams_fast_user, $ams_fast_auth['caps'] );
 			break;
 
 		case 'categories':

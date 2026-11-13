@@ -8,14 +8,17 @@ import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import TagManager from "./TagManager";
 import { useTagsList, useScreenRefresh, adminKeys, type TagListFilters } from "@/lib/admin/queries";
+import { TAG_SORTS, type TagSort } from "@/lib/admin/constants";
 
-const PER_PAGE = 20; // mirrors the BFF's fixed page size
+const PER_PAGE = 40; // mirrors the BFF's fixed page size (api/admin/tags)
 
 export default function TagsScreen() {
   const sp = useSearchParams();
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const q = (sp.get("q") ?? "").trim();
-  const filters = useMemo<TagListFilters>(() => ({ page, q }), [page, q]);
+  const sortRaw = sp.get("sort") ?? "used";
+  const sort: TagSort = (TAG_SORTS as string[]).includes(sortRaw) ? (sortRaw as TagSort) : "used";
+  const filters = useMemo<TagListFilters>(() => ({ page, q, sort }), [page, q, sort]);
 
   const tags = useTagsList(filters);
   const queryClient = useQueryClient();
@@ -31,7 +34,7 @@ export default function TagsScreen() {
       refreshing={refreshing}
       onRefresh={refresh}
       onMutated={() => queryClient.invalidateQueries({ queryKey: adminKeys.tagsRoot })}
-      query={{ search: q, page }}
+      query={{ search: q, page, sort }}
       perPage={PER_PAGE}
     />
   );

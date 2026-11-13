@@ -10,6 +10,13 @@ const nextConfig: NextConfig = {
   // node_modules — which is what the Docker image runs on the Dokploy host.
   // Inert on Vercel, so it is safe to leave on while both deployments exist.
   output: "standalone",
+
+  // The admin Docs read their pages from src/content/docs at request time
+  // (lib/admin/docs-content.ts). Listed here so the standalone build, which
+  // copies only the files it can see being used, carries them into Docker.
+  outputFileTracingIncludes: {
+    "/admin/docs/[[...slug]]": ["./src/content/docs/**/*"],
+  },
   experimental: {
     // Client router cache: revisiting a page within the window serves the
     // cached payload instantly instead of re-rendering on the server. Added

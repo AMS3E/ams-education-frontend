@@ -10,9 +10,11 @@ import { redirect } from "next/navigation";
 import { revalidateTag } from "next/cache";
 import { adminFetch, AdminAuthError, AdminApiError } from "./client";
 import { safeTag } from "@/lib/api/client";
+import { decodeEntities } from "@/lib/api/mappers";
 import { updateSettings, updateProfile, readProfile, type SettingsWrite, type ProfileWrite } from "./settings";
-import { createUser, type NewUser } from "./users";
 import { updateMediaAlt, deleteMediaItem } from "./media";
+import { getT } from "@/lib/i18n/server";
+import type { MessageKey } from "@/lib/i18n";
 
 export interface ActionResult {
   ok: boolean;
@@ -20,10 +22,13 @@ export interface ActionResult {
   id?: number;
 }
 
-/** Map a thrown error to a result — but let an expired session redirect. */
-function fail(e: unknown, msg: string): ActionResult {
+/** Map a thrown error to a result — but let an expired session redirect.
+ *  `key`: the message in the reader's language; `raw` (WordPress's own words,
+ *  see wpMessage) wins over it when non-empty. */
+async function fail(e: unknown, key: MessageKey, raw = ""): Promise<ActionResult> {
   if (e instanceof AdminAuthError) redirect("/login");
-  return { ok: false, error: e instanceof AdminApiError ? msg : "Something went wrong. Please try again." };
+  const t = await getT();
+  return { ok: false, error: e instanceof AdminApiError ? raw || t(key) : t("core.err.generic") };
 }
 
 /** WordPress's own error message out of an AdminApiError body ("Sorry, that
@@ -42,23 +47,42 @@ function wpMessage(e: unknown): string {
 
 export async function createCategory(name: string, parent = 0): Promise<ActionResult> {
   const n = name.trim();
-  if (!n) return { ok: false, error: "Enter a category name." };
+  if (!n) return { ok: false, error: (await getT())("core.cat.nameRequired") };
   try {
     const { data } = await adminFetch<{ id: number }>("/wp/v2/categories", { method: "POST", body: { name: n, parent } });
     return { ok: true, id: data.id };
   } catch (e) {
-    return fail(e, "Couldn't create the category (the name may already exist).");
+    return fail(e, "core.cat.createFailed");
   }
+}
+
+/** Another category with this name under `parent` (case-insensitive), or null.
+ *
+ *  MEASURED 2026-11-05 (practice WordPress): WordPress refuses a duplicate name
+ *  at the same level when CREATING, but NOT when renaming (or re-parenting) —
+ *  renaming "B" to its sibling "A" answered 200 and left two "A"s side by side.
+ *  So rename and move check first, through the term search (not blocked). */
+async function siblingNamed(name: string, parent: number, excludeId: number): Promise<string | null> {
+  const { data } = await adminFetch<{ id: number; name: string; parent: number }[]>("/wp/v2/categories", {
+    query: { search: name, per_page: 100, _fields: "id,name,parent" },
+  });
+  const hit = (data ?? []).find(
+    (c) => c.id !== excludeId && c.parent === parent && decodeEntities(c.name).trim().toLowerCase() === name.trim().toLowerCase(),
+  );
+  return hit ? decodeEntities(hit.name).trim() : null;
 }
 
 export async function renameCategory(id: number, name: string): Promise<ActionResult> {
   const n = name.trim();
-  if (!n) return { ok: false, error: "Enter a category name." };
+  if (!n) return { ok: false, error: (await getT())("core.cat.nameRequired") };
   try {
+    const { data: me } = await adminFetch<{ parent: number }>(`/wp/v2/categories/${id}`, { query: { _fields: "parent" } });
+    const clash = await siblingNamed(n, me.parent, id);
+    if (clash) return { ok: false, error: (await getT())("core.cat.renameClash", { name: clash }) };
     await adminFetch(`/wp/v2/categories/${id}`, { method: "POST", body: { name: n } });
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't rename the category.");
+    return fail(e, "core.cat.renameFailed");
   }
 }
 
@@ -73,12 +97,15 @@ export async function renameCategory(id: number, name: string): Promise<ActionRe
  *  That is why the Move picker hides a term's own descendants: the guard is
  *  for the user's expectations, not for the data. */
 export async function setCategoryParent(id: number, parent: number): Promise<ActionResult> {
-  if (id === parent) return { ok: false, error: "A category can't be its own parent." };
+  if (id === parent) return { ok: false, error: (await getT())("core.cat.ownParent") };
   try {
+    const { data: me } = await adminFetch<{ name: string }>(`/wp/v2/categories/${id}`, { query: { _fields: "name" } });
+    const clash = await siblingNamed(decodeEntities(me.name), parent, id);
+    if (clash) return { ok: false, error: (await getT())("core.cat.moveClash", { name: clash }) };
     await adminFetch(`/wp/v2/categories/${id}`, { method: "POST", body: { parent } });
     return { ok: true };
   } catch (e) {
-    return fail(e, wpMessage(e) || "Couldn't move the category.");
+    return fail(e, "core.cat.moveFailed", wpMessage(e));
   }
 }
 
@@ -87,7 +114,7 @@ export async function deleteCategory(id: number): Promise<ActionResult> {
     await adminFetch(`/wp/v2/categories/${id}`, { method: "DELETE", query: { force: true } });
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't delete the category.");
+    return fail(e, "core.cat.deleteFailed");
   }
 }
 
@@ -95,12 +122,36 @@ export async function deleteCategory(id: number): Promise<ActionResult> {
 
 export async function createTag(name: string): Promise<ActionResult> {
   const n = name.trim();
-  if (!n) return { ok: false, error: "Enter a tag name." };
+  if (!n) return { ok: false, error: (await getT())("core.tag.nameRequired") };
   try {
     const { data } = await adminFetch<{ id: number }>("/wp/v2/tags", { method: "POST", body: { name: n } });
     return { ok: true, id: data.id };
   } catch (e) {
-    return fail(e, "Couldn't create the tag (it may already exist).");
+    return fail(e, "core.tag.createFailed");
+  }
+}
+
+/** Renaming a term never changes its slug (measured on categories,
+ *  project-context §2), so a tag's web address stays put.
+ *
+ *  MEASURED 2026-11-05 (practice WordPress): renaming a tag to a name ANOTHER
+ *  tag already has is NOT refused — WordPress answers 200 and the site then has
+ *  two identical-looking tags (creating a duplicate IS refused). So the name is
+ *  checked first, case-insensitively, through the term search (which is not
+ *  blocked like post search). */
+export async function renameTag(id: number, name: string): Promise<ActionResult> {
+  const n = name.trim();
+  if (!n) return { ok: false, error: (await getT())("core.tag.nameRequired") };
+  try {
+    const { data: same } = await adminFetch<{ id: number; name: string }[]>("/wp/v2/tags", {
+      query: { search: n, per_page: 100, _fields: "id,name" },
+    });
+    const clash = (same ?? []).find((t) => t.id !== id && decodeEntities(t.name).trim().toLowerCase() === n.toLowerCase());
+    if (clash) return { ok: false, error: (await getT())("core.tag.renameClash", { name: decodeEntities(clash.name).trim() }) };
+    await adminFetch(`/wp/v2/tags/${id}`, { method: "POST", body: { name: n } });
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "core.tag.renameFailed");
   }
 }
 
@@ -109,7 +160,7 @@ export async function deleteTag(id: number): Promise<ActionResult> {
     await adminFetch(`/wp/v2/tags/${id}`, { method: "DELETE", query: { force: true } });
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't delete the tag.");
+    return fail(e, "core.tag.deleteFailed");
   }
 }
 
@@ -120,7 +171,7 @@ export async function saveSettings(patch: SettingsWrite): Promise<ActionResult> 
     await updateSettings(patch);
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't save settings. Check your permissions (manage_options).");
+    return fail(e, "core.settings.saveFailed");
   }
 }
 
@@ -129,19 +180,19 @@ export async function saveProfile(patch: ProfileWrite): Promise<ActionResult> {
     await updateProfile(patch);
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't save your profile.");
+    return fail(e, "core.profile.saveFailed");
   }
 }
 
 /** Point the signed-in account at an uploaded image (0 clears it). Its own
  *  action, outside saveProfile, because the picture applies the moment the
- *  upload finishes rather than waiting for Save — see ProfileForm. */
+ *  upload finishes rather than waiting for Save — see ProfileView. */
 export async function setMyAvatar(attachmentId: number): Promise<ActionResult> {
   try {
     await updateProfile({ ams_avatar: { id: attachmentId } });
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't update the picture.");
+    return fail(e, "core.profile.pictureUpdateFailed");
   }
 }
 
@@ -178,33 +229,7 @@ export async function saveFeaturedProgram(movieId: number, bgImageId: number): P
     revalidateTag("featured-program", "max");
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't save the featured program. Is plugin v1.7.4 deployed?");
-  }
-}
-
-/* --- users --- */
-
-/** Create a WordPress user. WordPress enforces create_users itself; a 403 is
- *  reported as the capability wall it is (admins pass natively — anyone else
- *  would need a plugin caps grant, same playbook as the program caps). */
-export async function createUserAction(fields: NewUser): Promise<ActionResult> {
-  const username = fields.username.trim();
-  const email = fields.email.trim();
-  if (!username) return { ok: false, error: "Enter a username." };
-  if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, error: "Enter a valid email address." };
-  if (fields.password.length < 8) return { ok: false, error: "Use a password of at least 8 characters." };
-  try {
-    const { id } = await createUser({ ...fields, username, email, name: fields.name.trim() });
-    return { ok: true, id };
-  } catch (e) {
-    if (e instanceof AdminAuthError) redirect("/login");
-    if (e instanceof AdminApiError && e.status === 403) {
-      return {
-        ok: false,
-        error: "WordPress refused (create_users). Your role can't create users — this needs a plugin caps grant.",
-      };
-    }
-    return { ok: false, error: wpMessage(e) || "Couldn't create the user. Please try again." };
+    return fail(e, "core.settings.bannerSaveFailed");
   }
 }
 
@@ -215,7 +240,7 @@ export async function saveMediaAlt(id: number, alt: string): Promise<ActionResul
     await updateMediaAlt(id, alt.trim());
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't save the alt text. Check your permissions on this file.");
+    return fail(e, "core.media.altSaveFailed");
   }
 }
 
@@ -225,7 +250,7 @@ export async function deleteMedia(id: number): Promise<ActionResult> {
     await deleteMediaItem(id);
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't delete the file. It may be protected or your role can't delete others' uploads.");
+    return fail(e, "core.media.deleteFailed");
   }
 }
 
@@ -247,6 +272,6 @@ export async function trashPost(id: number, liveSlug?: string): Promise<ActionRe
     }
     return { ok: true };
   } catch (e) {
-    return fail(e, "Couldn't move the post to trash.");
+    return fail(e, "core.post.trashFailed");
   }
 }

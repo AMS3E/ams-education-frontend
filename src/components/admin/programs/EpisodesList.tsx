@@ -1,188 +1,356 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { css } from "@/styled-system/css";
 import { ac } from "../tokens";
 import { Icon } from "../icons";
-import { BentoCard } from "../ui";
+import { SearchInput } from "../Dropdown";
+import { Surface, Button, Field, FormGrid, Input, Select, Textarea, IconButton, EmptyState, SavedPill, Segmented, Badge, PictureButton, PictureLabel, ReplaceStrip, TextButton, pictureSlotClass, PictureSlotEmpty, DeleteButton } from "../ui";
+import Lightbox from "../Lightbox";
 import ConfirmDialog from "../ConfirmDialog";
+import Dialog from "../Dialog";
 import MediaPicker from "../MediaPicker";
 import { startLegacyRefresh } from "../LegacySiteChip";
 import { useProgramEdit } from "./ProgramEditContext";
+import { useT } from "../i18n";
+import type { Translate } from "@/lib/i18n";
 import type { AdminEpisode } from "@/lib/admin/program-edit";
-import {
-  createShowAction,
-  createEpisodeAction,
-  updateEpisodeAction,
-  trashEpisodeAction,
-  loadEpisodeAction,
-} from "@/lib/admin/program-actions";
+import { buildEpisodeLabel, nextSeasonNumber, seasonNameNumber, type SeasonPick, type ShowSeason } from "@/lib/admin/episode-label";
+import { toVideo } from "@/lib/api/video";
+import { fullSizeUrl } from "@/lib/admin/image-url";
+import { createShowAction, createEpisodeAction, updateEpisodeAction, trashEpisodeAction, loadEpisodeAction, deleteSeasonAction } from "@/lib/admin/program-actions";
 
-// Episodes tab. Three states:
-//  1. No episode collection yet (movie without _khi_tv_show_id): explain +
-//     offer to create the collection (a DRAFT tv_show + the link meta). The
-//     draft itself is quick; the link write back to the movie still runs the
-//     slow publish hooks when the PROGRAM is published, so it keeps the
-//     confirm dialog and a persistent progress state.
-//  2. Collection, no episodes: the list frame + "New episode".
-//  3. Collection with episodes: season accordion (grouped by the "S2:E14"
-//     labels — the stored season_id index is unreliable) + "New episode".
-// Episode creation posts a PUBLISHED episode (drafts vanish from every
-// episode surface) with the meta set wp-admin's editor writes.
+/* -------------------------------------------------------------------------- *
+ * The program page's Episodes section (2026-11-05: on the program page under
+ * the header, like a streaming title page — it used to be its own tab).
+ *
+ *   Episodes 42                         [Search episodes] [+ New episode]
+ *   (Season 3 | Season 2 | Season 1)    ← only when there is more than one
+ *   [E14  thumb  27:18] [E13  thumb] [E12  thumb] [E11  thumb] [E10  thumb]
+ *    Title, 2 lines       …
+ *    S3:E14 · 13.04.2022
+ *
+ * A CARD GRID since 2026-11-10 (owner's pick from a mockup, "B"; it was one
+ * tall row per episode, ~3 to a screen): ~200px cards, 4-5 a row on a
+ * laptop, 2 on a phone, straight on the gray ground.
+ *
+ * One season at a time (the newest first); a search looks through all of
+ * them. Long seasons show 40 cards, then "Show more" (daily-feed has 600+).
+ * Clicking a card — or New episode — opens the edit dialog.
+ *
+ * Three states:
+ *  1. No episode collection yet (a movie without _khi_tv_show_id): explain +
+ *     offer to create it (a DRAFT tv_show + the link meta), behind a confirm.
+ *  2. Collection, no episodes: the empty state with "New episode".
+ *  3. Collection with episodes: the list above.
+ *
+ * Seasons are WordPress's own (afa 1.26.0, 2026-11-12): the tabs and the
+ * dialog's season picker follow the show's season list in wp-admin's
+ * "Seasons & Episodes" box, and the plugin files the episode in the season
+ * picked. Daily Feed's 12 seasons are months while its labels only say S1/S2,
+ * which is why the labels can't stand in for them. With an older plugin
+ * (seasons = null) the tabs fall back to the label's season, as before. Editing stays BLOCKED until the full episode has loaded —
+ * saving a half-loaded form would blank the video URL and clear the
+ * thumbnail. Episode creation posts a PUBLISHED episode (drafts vanish from
+ * every episode surface). New / edited rows show at once ("syncing…") and
+ * leave that state by DERIVATION once the server list agrees.
+ * -------------------------------------------------------------------------- */
 
-const fieldClass = css({ width: "100%", height: "36px", padding: "0 11px", borderRadius: "8px", fontSize: "13px" });
+const PAGE = 40;
 
 export default function EpisodesList({
   episodes,
+  seasons,
   linked,
   programId,
   programTitle,
 }: {
   episodes: AdminEpisode[];
+  /** The show's WordPress seasons; null = group by the label (older plugin). */
+  seasons: ShowSeason[] | null;
   linked: boolean;
   programId: number;
   programTitle: string;
 }) {
   const router = useRouter();
-  // Episode writes only matter to the legacy site when the PROGRAM is live:
-  // episodes of a draft program aren't linked anywhere, so their pages can't
-  // have been visited and cached. Default to purging when the context is
-  // somehow absent — over-purging is safe, a missed purge is the bug.
+  const t = useT();
+  const seasonTitle = (s: ShowSeason) => seasonName(s, t);
+  // Episode writes only matter to the legacy site when the PROGRAM is live.
+  // Default to purging when the context is absent — over-purging is safe.
   const edit = useProgramEdit();
   const programLive = edit?.program ? edit.program.status === "publish" : true;
   const [search, setSearch] = useState("");
-  // Season number of the open group; null = all collapsed. Seeded with the
-  // newest season (episodes arrive sorted season-desc).
-  const [openSeason, setOpenSeason] = useState<number | null>(episodes[0]?.season ?? null);
-  const [adding, setAdding] = useState(false);
-  // The row being edited (null = the dialog is closed or in create mode).
-  const [editing, setEditing] = useState<AdminEpisode | null>(null);
-  const [saved, setSaved] = useState<{ label: string; mode: "created" | "updated" | "trashed" } | null>(null);
-  // Rows the server list hasn't confirmed yet — created/edited this session.
-  // The list previously relied on router.refresh() alone, which raced the
-  // slow WP read and left the new episode invisible until a manual reload
-  // with nothing saying it worked. A row leaves the overlay by DERIVATION
-  // (the server row appears and matches), never by an effect — the repo's
-  // no-setState-in-effect rule stays untouched.
+  // The picked season; null = the newest one there is.
+  const [pickedSeason, setPickedSeason] = useState<number | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+  // What the dialog holds: an episode, "new", or nothing (closed). The
+  // Programs wall's "+ Episode" lands here as ?do=episode (2026-11-11), which
+  // opens "New episode" straight away; read on the server render too, so the
+  // first paint already has it.
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const askedNew = linked && params.get("do") === "episode";
+  const [dialog, setDialog] = useState<AdminEpisode | "new" | null>(askedNew ? "new" : null);
+  // Drop ?do= from the address once it has done its job, so a reload or a
+  // shared link doesn't open the dialog again.
+  useEffect(() => {
+    if (params.get("do") === "episode") router.replace(pathname, { scroll: false });
+  }, [params, pathname, router]);
   const [overlay, setOverlay] = useState<Record<number, AdminEpisode>>({});
-  // The mirror image for trash: ids hidden the moment the trash succeeds,
-  // instead of lingering until router.refresh() catches up. Entries go inert
-  // by the same derivation once the server list stops carrying the id.
   const [removed, setRemoved] = useState<Record<number, true>>({});
-  // The row awaiting confirmation; the dialog stays up while the write runs so
-  // a failure lands in it rather than in a second popup.
-  const [confirmTrash, setConfirmTrash] = useState<AdminEpisode | null>(null);
-  const [trashing, setTrashing] = useState(false);
-  const [trashError, setTrashError] = useState<string | null>(null);
+  // Trash is the two-step DeleteButton (2026-11-12): no confirm box; the id
+  // of the episode being trashed, while WordPress works.
+  const [trashingId, setTrashingId] = useState<number | null>(null);
+  // An empty season being deleted (afa 1.28.0).
+  const [deletingSeason, setDeletingSeason] = useState(false);
+  const [bgError, setBgError] = useState<string | null>(null);
+  const [pill, setPill] = useState<string | null>(null);
+  const pillTimer = useRef<number | undefined>(undefined);
 
-  const doTrash = async () => {
-    const ep = confirmTrash;
-    if (!ep || trashing) return;
-    setTrashing(true);
-    setTrashError(null);
+  const say = (text: string) => {
+    window.clearTimeout(pillTimer.current);
+    setPill(text);
+    pillTimer.current = window.setTimeout(() => setPill(null), 2400);
+  };
+
+  const doTrash = async (ep: AdminEpisode) => {
+    if (trashingId !== null) return;
+    setTrashingId(ep.id);
+    setBgError(null);
     const res = await trashEpisodeAction(programId, ep.id);
-    setTrashing(false);
+    setTrashingId(null);
     if (!res.ok) {
-      setTrashError(res.error ?? "Couldn't trash the episode.");
+      setBgError(`${ep.label || ep.title}: ${t("programs.nothingChanged", { error: res.error ?? t("programs.trashEpFailed") })}`);
       return;
     }
-    setConfirmTrash(null);
-    // The row vanishes NOW and the banner says so — reloading to check is
-    // exactly what this exists to end.
     setRemoved((r) => ({ ...r, [ep.id]: true }));
-    setSaved({ label: ep.label || ep.title, mode: "trashed" });
-    // A trashed row must not resurrect through the overlay.
     setOverlay((o) => {
       if (!o[ep.id]) return o;
       const rest = { ...o };
       delete rest[ep.id];
       return rest;
     });
+    if (dialog !== "new" && dialog?.id === ep.id) setDialog(null);
+    say(t("programs.epTrashed", { label: ep.label || ep.title }));
     // Clear the legacy site's cached copies — the episode's own page plus its
-    // show's and movie's pages (afa 1.17.2 walks the family links, 1.17.1
-    // reconstructs the pre-trash URL).
+    // show's and movie's pages (afa 1.17.2 / 1.17.1).
     if (programLive) startLegacyRefresh(ep.id);
-    router.refresh(); // this tab is a server page — re-pull the episode list
+    router.refresh(); // the list is server data — re-pull it
   };
 
-  if (!linked) {
-    return <CreateShowCard programId={programId} programTitle={programTitle} onCreated={() => router.refresh()} />;
-  }
-
   // Overlay rows stand in for (or ahead of) the server list until it agrees,
-  // re-sorted into the same season-desc / episode-desc order the loader
-  // guarantees so a new episode lands in its season, not at an edge.
+  // re-sorted season-desc / episode-desc so a new episode lands in its season.
   const isConfirmed = (o: AdminEpisode) => {
     const s = episodes.find((e) => e.id === o.id);
-    return !!s && s.title === o.title && s.label === o.label && s.runTime === o.runTime;
+    return !!s && s.title === o.title && s.label === o.label && s.runTime === o.runTime && s.seasonIndex === o.seasonIndex && s.releaseDate === o.releaseDate;
   };
   const pendingRows = Object.values(overlay).filter((o) => !isConfirmed(o) && !removed[o.id]);
   const pendingIds = new Set(pendingRows.map((o) => o.id));
-  const all = [...pendingRows, ...episodes.filter((e) => !pendingIds.has(e.id) && !removed[e.id])].sort(
-    (a, b) => b.season - a.season || b.episode - a.episode,
+  const all = [...pendingRows, ...episodes.filter((e) => !pendingIds.has(e.id) && !removed[e.id])].sort((a, b) => b.season - a.season || b.episode - a.episode);
+
+  // Which tab an episode belongs to: its WordPress season index (-1 = none),
+  // or the label's season when the season list couldn't be read.
+  const keyOf = (e: AdminEpisode) => (seasons ? (e.seasonIndex ?? -1) : e.season);
+  // Misplaced episodes (owner, 2026-11-12): in no season, or no episode
+  // number. Their own tab, last, only when there are any.
+  const reasons = new Map<number, string>();
+  if (seasons) {
+    for (const e of all) {
+      const why = misplacedReason(e, t);
+      if (why) reasons.set(e.id, why);
+    }
+  }
+  const tabs = seasonTabs(seasons, all, keyOf, t);
+  if (reasons.size) tabs.push({ value: MISPLACED, label: t("programs.misplacedTab", { count: reasons.size }) });
+  const tabValues = tabs.map((t) => t.value);
+  // Default: the season holding the newest episode (by label), else the first tab.
+  const newestKey = all.length ? keyOf(all[0]) : null;
+  const season =
+    pickedSeason !== null && tabValues.includes(pickedSeason)
+      ? pickedSeason
+      : newestKey !== null && tabValues.includes(newestKey)
+        ? newestKey
+        : (tabValues[0] ?? 0);
+  const q = search.trim().toLowerCase();
+  const list = q ? all.filter((e) => e.title.toLowerCase().includes(q) || e.label.toLowerCase().includes(q)) : season === MISPLACED ? all.filter((e) => reasons.has(e.id)) : all.filter((e) => keyOf(e) === season);
+  const shown = list.slice(0, limit);
+  // The open tab is a WordPress season with nothing in it: it can be deleted
+  // (owner, 2026-11-12: leftovers of the old sync on four shows).
+  const emptySeason = seasons && !q && list.length === 0 ? (seasons.find((s) => s.index === season) ?? null) : null;
+
+  const doDeleteSeason = async (s: ShowSeason) => {
+    if (deletingSeason) return;
+    setDeletingSeason(true);
+    setBgError(null);
+    const res = await deleteSeasonAction(programId, s.index, s.name);
+    setDeletingSeason(false);
+    if (!res.ok) {
+      setBgError(`${seasonTitle(s)}: ${res.error ?? t("programs.seasonDeleteFailed")}`);
+      return;
+    }
+    setPickedSeason(null);
+    say(t("programs.seasonDeleted", { name: seasonTitle(s) }));
+    // The program and show pages on the legacy site list the seasons.
+    if (programLive) startLegacyRefresh(programId);
+    router.refresh();
+  };
+
+  const header = (
+    <div className={css({ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "16px" })}>
+      <h2 className={css({ margin: 0, fontSize: "20px", fontWeight: 600, letterSpacing: "-0.01em", display: "flex", alignItems: "baseline", gap: "10px", "[lang=km] &": { letterSpacing: 0 } })}>
+        {t("programs.episodesHeading")}
+        {linked ? (
+          <span className={css({ fontSize: "14px", fontWeight: 400, fontVariantNumeric: "tabular-nums" })} style={{ color: ac.muted }}>
+            {all.length}
+          </span>
+        ) : null}
+      </h2>
+      {linked ? (
+        <div className={css({ display: "flex", alignItems: "center", gap: "10px", marginLeft: "auto", flexWrap: "wrap" })}>
+          {all.length ? (
+            <div className={css({ width: "240px", maxWidth: "100%" })}>
+              <SearchInput
+                placeholder={t("programs.searchEpisodes")}
+                value={search}
+                onValueChange={(v) => {
+                  setSearch(v);
+                  setLimit(PAGE);
+                }}
+              />
+            </div>
+          ) : null}
+          <Button variant="primary" icon="plus" onClick={() => setDialog("new")}>
+            {t("action.newEpisode")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 
-  const q = search.trim().toLowerCase();
-  const list = q
-    ? all.filter((e) => e.title.toLowerCase().includes(q) || e.label.toLowerCase().includes(q))
-    : all;
-
-  // Group into seasons, preserving the newest-first ordering from the loader.
-  const groups: { season: number; eps: AdminEpisode[] }[] = [];
-  for (const ep of list) {
-    const last = groups[groups.length - 1];
-    if (last && last.season === ep.season) last.eps.push(ep);
-    else groups.push({ season: ep.season, eps: [ep] });
+  if (!linked) {
+    return (
+      <section aria-label={t("common.episodes")}>
+        {header}
+        <CreateShowCard programId={programId} programTitle={programTitle} onCreated={() => router.refresh()} />
+      </section>
+    );
   }
 
   return (
-    <>
-      <div className={css({ display: "flex", alignItems: "center", gap: "10px" })}>
-        <div className={css({ position: "relative", flex: 1, maxWidth: "360px" })}>
-          <Icon name="search" size={15} style={{ position: "absolute", left: 12, top: 10, color: ac.faint }} />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={`Search ${all.length} episodes…`}
-            className={css({ width: "100%", height: "36px", padding: "0 12px 0 36px", borderRadius: "8px", fontSize: "13.5px" })}
-            style={{ background: ac.surface, border: `1px solid ${ac.border}`, color: ac.text }}
+    <section aria-label={t("common.episodes")}>
+      {header}
+
+      {bgError ? (
+        <div role="alert" className={css({ display: "flex", alignItems: "center", gap: "10px", marginBottom: "14px", padding: "10px 14px", borderRadius: "12px", fontSize: "13.5px" })} style={{ color: ac.danger, background: ac.dangerTint }}>
+          <span className={css({ flex: 1 })}>{bgError}</span>
+          <IconButton name="x" label={t("programs.dismiss")} size="sm" onClick={() => setBgError(null)} />
+        </div>
+      ) : null}
+
+      {/* The season switch, above the list it controls. Hidden while a search
+          runs (results come from every season) and for one-season shows. */}
+      {!q && tabs.length > 1 ? (
+        <div className={css({ marginBottom: "14px" })}>
+          <Segmented
+            ariaLabel={t("common.season")}
+            value={season}
+            onChange={(s) => {
+              setPickedSeason(s);
+              setLimit(PAGE);
+            }}
+            options={tabs}
           />
         </div>
-        <div className={css({ flex: 1 })} />
-        <button
-          type="button"
-          onClick={() => {
-            setSaved(null);
-            setEditing(null);
-            setAdding(true);
-          }}
-          className={css({ height: "36px", padding: "0 16px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "7px", border: "none", color: "var(--colors-admin-accent-fg)", transition: "background .12s", _hover: { background: ac.accentHover } })}
-          style={{ background: ac.accent }}
-        >
-          <Icon name="plus" size={13} strokeWidth={2.2} />
-          New episode
-        </button>
-      </div>
+      ) : null}
 
-      {adding || editing ? (
+      {list.length === 0 ? (
+        <Surface>
+          <EmptyState
+            icon="programs"
+            title={emptySeason ? (all.length === 0 ? t("programs.noEpisodesYet") : t("programs.noEpisodesIn", { season: seasonTitle(emptySeason) })) : all.length === 0 ? t("programs.noEpisodesYet") : t("programs.noEpisodesMatch")}
+            body={
+              emptySeason
+                ? t("programs.emptySeasonBody")
+                : all.length === 0
+                  ? t("programs.firstEpisodeBody")
+                  : t("programs.trySearch")
+            }
+            action={
+              emptySeason ? (
+                <span className={css({ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" })}>
+                  <Button variant="primary" icon="plus" onClick={() => setDialog("new")} disabled={deletingSeason}>
+                    {t("action.newEpisode")}
+                  </Button>
+                  <DeleteButton
+                    label={t("programs.deleteSeason")}
+                    armedLabel={t("programs.clickToDeleteSeason", { season: seasonTitle(emptySeason) })}
+                    busyLabel={t("programs.deleting")}
+                    busy={deletingSeason}
+                    onConfirm={() => void doDeleteSeason(emptySeason)}
+                  />
+                </span>
+              ) : all.length ? (
+                <Button onClick={() => setSearch("")}>{t("programs.clearSearch")}</Button>
+              ) : (
+                <Button variant="primary" icon="plus" onClick={() => setDialog("new")}>
+                  {t("action.newEpisode")}
+                </Button>
+              )
+            }
+          />
+        </Surface>
+      ) : (
+        <div>
+          {q ? (
+            <div className={css({ marginBottom: "12px", fontSize: "13px" })} style={{ color: ac.muted }}>
+              {t("programs.searchResults", { shown: list.length, total: all.length })}
+            </div>
+          ) : null}
+          <div className={episodeGrid}>
+          {shown.map((ep) => (
+            <EpisodeCard
+              key={ep.id}
+              ep={ep}
+              selected={dialog !== "new" && dialog?.id === ep.id}
+              syncing={pendingIds.has(ep.id)}
+              note={season === MISPLACED && !q ? reasons.get(ep.id) : undefined}
+              dim={trashingId === ep.id}
+              trashing={trashingId === ep.id}
+              onOpen={() => setDialog(ep)}
+              onTrash={() => void doTrash(ep)}
+            />
+          ))}
+          </div>
+          {list.length > shown.length ? (
+            <div className={css({ paddingTop: "20px", display: "flex", justifyContent: "center" })}>
+              <Button onClick={() => setLimit((l) => l + PAGE)}>
+                {t("programs.showMoreLeft", { count: list.length - shown.length })}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {dialog ? (
         <EpisodeDialog
-          key={editing?.id ?? "new"}
+          key={dialog === "new" ? "new" : `edit-${dialog.id}`}
           programId={programId}
-          episodes={episodes}
-          editing={editing}
-          onClose={() => {
-            setAdding(false);
-            setEditing(null);
-          }}
+          episodes={all}
+          seasons={seasons}
+          currentSeason={season}
+          editing={dialog === "new" ? null : dialog}
+          onClose={() => setDialog(null)}
+          onTrash={(ep) => void doTrash(ep)}
+          trashing={dialog !== "new" && trashingId === dialog.id}
+          onBackgroundError={setBgError}
           onSaved={(mode, row) => {
-            setAdding(false);
-            setEditing(null);
-            setSaved({ label: row.label, mode });
-            // Show it NOW from what the dialog already knows; the server list
-            // confirms (and replaces) it when router.refresh() lands.
+            setDialog(null);
+            say(t(mode === "created" ? "programs.epPublished" : "programs.epUpdated", { label: row.label }));
             if (row.id) setOverlay((o) => ({ ...o, [row.id]: row }));
-            setOpenSeason(row.season);
+            // Land on the season the episode went into.
+            // (Working through the Misplaced tab stays on it.)
+            if (season !== MISPLACED) setPickedSeason(keyOf(row));
             // A created/updated episode changes its show's and movie's pages
             // on the legacy site (episodes are always posted PUBLISHED).
             if (programLive && row.id) startLegacyRefresh(row.id);
@@ -191,146 +359,572 @@ export default function EpisodesList({
         />
       ) : null}
 
-      {saved ? (
-        <div
-          role="status"
-          className={css({ display: "flex", alignItems: "center", gap: "9px", padding: "10px 14px", borderRadius: "10px", fontSize: "13px" })}
-          style={{ background: ac.dataSoft, border: `1px solid ${ac.data}`, color: ac.data }}
-        >
-          <Icon name="check" size={14} strokeWidth={2.2} />
-          <span>Episode <strong>{saved.label}</strong> {saved.mode === "created" ? "published" : saved.mode === "updated" ? "updated" : "moved to trash"}.</span>
-          <div className={css({ flex: 1 })} />
-          <button type="button" onClick={() => setSaved(null)} aria-label="Dismiss" className={css({ width: "24px", height: "24px", borderRadius: "7px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", _hover: { background: ac.dataSoft } })} style={{ color: ac.data }}>
-            <Icon name="x" size={11} strokeWidth={2.2} />
-          </button>
-        </div>
-      ) : null}
+      <SavedPill visible={pill !== null} text={pill ?? ""} />
+    </section>
+  );
+}
 
-      <BentoCard>
-        <div className={css({ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 20px", fontSize: "13px", fontWeight: 600 })} style={{ borderBottom: `1px solid ${ac.border}` }}>
-          <span>Episodes</span>
-          <span className={css({ fontSize: "12px", fontVariantNumeric: "tabular-nums" })} style={{ color: ac.faint }}>
-            {list.length === all.length
-              ? `${all.length} episode${all.length === 1 ? "" : "s"}`
-              : `${list.length} of ${all.length}`}
-          </span>
-        </div>
+/** The Misplaced tab's value (season indexes are >= -1). */
+const MISPLACED = -2;
 
-        {list.length === 0 ? (
-          <div className={css({ padding: "32px", textAlign: "center", fontSize: "13px" })} style={{ color: ac.muted }}>
-            {all.length === 0 ? "No episodes yet — add the first one." : `No episodes match “${search.trim()}”.`}
-          </div>
+/** Why an episode is lost, or null when it's fine (owner, 2026-11-12): an
+ *  episode with no season or no episode number belongs nowhere. Dates don't
+ *  count: episodes get moved around, a date in another month is normal. */
+function misplacedReason(e: AdminEpisode, t: Translate): string | null {
+  const why: string[] = [];
+  if (e.seasonIndex === undefined || e.seasonIndex < 0) why.push(t("programs.notInSeason"));
+  if (e.episode <= 0) why.push(t("programs.noEpisodeNumber"));
+  return why.length ? why.join(" · ") : null;
+}
+
+/** The season tabs, newest season first. From WordPress's season list when
+ *  there is one (every season, even an empty one, as wp-admin lists them),
+ *  plus "New season" for a just-created one the list hasn't caught up with.
+ *  Episodes filed nowhere are listed under Misplaced. Otherwise one tab per
+ *  label season, as before. */
+function seasonTabs(seasons: ShowSeason[] | null, all: AdminEpisode[], keyOf: (e: AdminEpisode) => number, t: Translate): { value: number; label: string }[] {
+  const keys = new Set(all.map(keyOf));
+  if (!seasons) return [...keys].map((s) => ({ value: s, label: s > 0 ? t("programs.seasonN", { n: s }) : t("programs.noSeason") }));
+  const known = new Set(seasons.map((s) => s.index));
+  const tabs = [
+    ...seasons.map((s) => ({ value: s.index, label: seasonName(s, t) })),
+    ...[...keys].filter((k) => k >= 0 && !known.has(k)).map((k) => ({ value: k, label: t("programs.newSeason") })),
+  ].sort((a, b) => b.value - a.value);
+  return tabs;
+}
+
+/** A season's tab label: its WordPress name (content, never translated), or
+ *  "Season N" in the reader's language when the name is blank. The same rule
+ *  as seasonTitle() in episode-label.ts. */
+function seasonName(s: ShowSeason, t: Translate): string {
+  return s.name || t("programs.seasonN", { n: s.index + 1 });
+}
+
+/** The episode grid: ~200px cards, as many as fit (4-5 on a laptop); never
+ *  narrower than 140px, so a phone gets two. */
+const episodeGrid = css({
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 140px), 1fr))",
+  gap: "16px 12px",
+  "@media (min-width: 640px)": { gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "18px 14px" },
+});
+
+/** "10:36នាទី" → "10:36" for the badge on the thumbnail (the unit is obvious
+ *  there; the dialog still shows and saves the field as typed). */
+function shortRunTime(rt: string): string {
+  return rt.replace(/\s*នាទី\s*$/u, "").trim();
+}
+
+/** One episode as a card: a 16:9 thumbnail (episode number top-left, duration
+ *  bottom-right), the title in two lines, then label · date. The whole card
+ *  opens it in the dialog (a stretched button under it); Edit / Trash sit on
+ *  the thumbnail above that button, shown on hover or keyboard focus, always
+ *  on touch screens. */
+function EpisodeCard({
+  ep,
+  note,
+  selected,
+  syncing,
+  dim,
+  onOpen,
+  onTrash,
+  trashing = false,
+}: {
+  trashing?: boolean;
+  ep: AdminEpisode;
+  /** Why it's in the Misplaced tab, under the label line. */
+  note?: string;
+  selected: boolean;
+  syncing: boolean;
+  dim: boolean;
+  onOpen: () => void;
+  onTrash: () => void;
+}) {
+  const t = useT();
+  const runTime = shortRunTime(ep.runTime);
+  return (
+    <div
+      className={css({
+        position: "relative",
+        display: "grid",
+        alignContent: "start",
+        gap: "6px",
+        minWidth: 0,
+        padding: "6px",
+        margin: "-6px",
+        borderRadius: "14px",
+        transition: "background-color token(durations.adminFast) ease, opacity token(durations.adminFast) ease",
+        _pointerHover: { background: "var(--colors-admin-fill)", "& [data-row-actions]": { opacity: 1 } },
+        _focusWithin: { "& [data-row-actions]": { opacity: 1 } },
+        "&[data-selected=true]": { background: "var(--colors-admin-fill-hover)" },
+      })}
+      data-selected={selected}
+      style={{ opacity: dim ? 0.5 : syncing ? 0.75 : 1 }}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={t("programs.editNamed", { name: `${ep.label ? `${ep.label} — ` : ""}${ep.title}` })}
+        className={css({
+          position: "absolute",
+          inset: 0,
+          padding: 0,
+          border: 0,
+          borderRadius: "inherit",
+          background: "transparent",
+          cursor: "pointer",
+          _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "-2px" },
+        })}
+      />
+
+      <span className={css({ position: "relative", display: "block", aspectRatio: "16 / 9", borderRadius: "10px", overflow: "hidden", pointerEvents: "none" })} style={{ background: ep.thumbnail ? ac.surface3 : ac.fill }}>
+        {ep.thumbnail ? (
+          // eslint-disable-next-line @next/next/no-img-element -- admin thumbnail; next/image needs remotePatterns for the S3 host
+          <img src={ep.thumbnail} alt="" loading="lazy" className={css({ width: "100%", height: "100%", objectFit: "cover", display: "block" })} />
         ) : (
-          <div className={css({ padding: "4px 0 8px" })}>
-            {groups.map(({ season, eps }, gi) => {
-              const isOpen = q ? true : openSeason === season;
-              return (
-              <div key={`${season}-${gi}`}>
-                <button
-                  type="button"
-                  onClick={() => setOpenSeason((s) => (s === season ? null : season))}
-                  className={css({ display: "flex", alignItems: "center", gap: "8px", padding: "10px 20px 8px", width: "100%", border: "none", background: "transparent", textAlign: "left", cursor: "pointer", _hover: { "& [data-season]": { color: ac.text } } })}
-                >
-                  <Icon name="chevronRight" size={11} strokeWidth={2.2} style={{ color: ac.faint, flex: "none", transform: isOpen ? "rotate(90deg)" : "none", transition: "transform .15s" }} />
-                  <span data-season className={css({ fontSize: "12px", fontWeight: 600, letterSpacing: "0.02em" })} style={{ color: isOpen ? ac.text : ac.muted }}>
-                    {season > 0 ? `Season ${season}` : "No season label"}
-                  </span>
-                  <span className={css({ fontSize: "11.5px", fontVariantNumeric: "tabular-nums" })} style={{ color: ac.faint }}>
-                    {eps.length} ep{eps.length === 1 ? "" : "s"}
-                  </span>
-                </button>
-                {isOpen ? eps.map((ep) => (
-                  <div key={ep.id} className={css({ display: "flex", alignItems: "center", gap: "12px", padding: "8px 20px", _hover: { background: ac.surfaceHover, "& [data-acts]": { opacity: 1 } } })} style={{ borderTop: `1px solid ${ac.rowLine}`, opacity: trashing && confirmTrash?.id === ep.id ? 0.5 : pendingIds.has(ep.id) ? 0.72 : 1 }}>
-                    {ep.thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- admin thumbnail; next/image needs remotePatterns for the S3 host
-                      <img src={ep.thumbnail} alt="" loading="lazy" style={{ width: 56, height: 32, objectFit: "cover", borderRadius: 5, border: `1px solid ${ac.border}`, flex: "none" }} />
-                    ) : (
-                      <div style={{ width: 56, height: 32, borderRadius: 5, background: ac.skeleton, border: `1px solid ${ac.border}`, flex: "none" }} />
-                    )}
-                    <span className={css({ fontSize: "11.5px", flex: "none", minWidth: "52px", fontVariantNumeric: "tabular-nums" })} style={{ color: ac.faint }}>
-                      {ep.label || "—"}
-                    </span>
-                    <span className={css({ flex: 1, minWidth: 0, fontSize: "13.5px", lineHeight: 1.6, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" })}>
-                      {ep.title}
-                    </span>
-                    {pendingIds.has(ep.id) ? (
-                      <span title="Saved — waiting for the server list to confirm" className={css({ fontSize: "10.5px", flex: "none", padding: "2px 8px", borderRadius: "999px" })} style={{ background: ac.dataSoft, color: ac.data }}>
-                        syncing…
-                      </span>
-                    ) : null}
-                    {ep.runTime ? (
-                      <span className={css({ fontSize: "11.5px", flex: "none", fontVariantNumeric: "tabular-nums" })} style={{ color: ac.faint }}>{ep.runTime}</span>
-                    ) : null}
-                    <span className={css({ fontSize: "11.5px", flex: "none", minWidth: "72px", textAlign: "right", fontVariantNumeric: "tabular-nums" })} style={{ color: ac.faint }}>
-                      {ep.releaseDate}
-                    </span>
-                    {/* Hover-revealed row actions — kept visible on keyboard
-                        focus so they're reachable without a pointer. */}
-                    <div data-acts className={css({ display: "flex", gap: "2px", flex: "none", opacity: 0, transition: "opacity .14s", _focusWithin: { opacity: 1 } })}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSaved(null);
-                          setAdding(false);
-                          setEditing(ep);
-                        }}
-                        aria-label={`Edit ${ep.title}`}
-                        title="Edit episode"
-                        className={css({ width: "28px", height: "28px", borderRadius: "7px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", color: ac.muted, transition: "background .12s, color .12s", _hover: { background: ac.rowLine, color: ac.text } })}
-                      >
-                        <Icon name="pencil" size={13} strokeWidth={1.8} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTrashError(null);
-                          setConfirmTrash(ep);
-                        }}
-                        disabled={trashing}
-                        aria-label={`Move ${ep.title} to trash`}
-                        title="Move episode to trash"
-                        className={css({ width: "28px", height: "28px", borderRadius: "7px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", color: ac.muted, transition: "background .12s, color .12s", _hover: { background: ac.dangerTint, color: ac.danger } })}
-                      >
-                        <Icon name="trash" size={13} strokeWidth={1.8} />
-                      </button>
-                    </div>
-                  </div>
-                )) : null}
-              </div>
-              );
-            })}
-          </div>
+          <span className={css({ display: "grid", placeItems: "center", height: "100%" })} style={{ color: ac.muted }}>
+            <Icon name="play" size={20} strokeWidth={1.8} />
+          </span>
         )}
-      </BentoCard>
+        {ep.episode > 0 ? <PictureLabel compact className={css({ position: "absolute" })} style={{ top: 6, left: 6 }}>E{ep.episode}</PictureLabel> : null}
+        {runTime ? <PictureLabel compact className={css({ position: "absolute" })} style={{ right: 6, bottom: 6, fontWeight: 500 }}>{runTime}</PictureLabel> : null}
+      </span>
 
-      {confirmTrash ? (
-        <ConfirmDialog
-          title="Move this episode to the trash?"
-          confirmLabel="Move to trash"
-          busyLabel="Trashing…"
-          busy={trashing}
-          error={trashError}
-          onConfirm={() => void doTrash()}
-          onCancel={() => {
-            setConfirmTrash(null);
-            setTrashError(null);
-          }}
-        >
-          <strong style={{ color: ac.text, fontWeight: 600 }}>
-            {confirmTrash.label ? `${confirmTrash.label} — ` : ""}
-            {confirmTrash.title}
-          </strong>{" "}
-          comes off the site straight away. Nothing is deleted permanently — you can restore it from
-          WordPress&rsquo;s Trash.
-        </ConfirmDialog>
+      <span
+        data-row-actions
+        // An armed or busy delete keeps the actions on screen.
+        className={css({ position: "absolute", top: "12px", right: "12px", display: "flex", gap: "4px", opacity: 0, transition: "opacity token(durations.adminFast) ease", "@media (hover: none)": { opacity: 1 }, "&:has([data-armed]), &:has(:disabled)": { opacity: 1 } })}
+      >
+        <PictureButton name="pencil" label={t("programs.editEpisode")} onClick={onOpen} />
+        <DeleteButton look="picture" size="sm" label={t("action.moveToTrash")} armedLabel={t("programs.clickToTrash")} busyLabel={t("programs.trashing")} busy={trashing} onConfirm={onTrash} />
+      </span>
+
+      <span className={css({ fontSize: "14px", fontWeight: 500, lineHeight: 1.5, lineClamp: 2, overflowWrap: "anywhere", pointerEvents: "none" })} title={ep.title}>
+        {ep.title}
+      </span>
+      <span className={css({ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "12.5px", fontVariantNumeric: "tabular-nums", pointerEvents: "none" })} style={{ color: ac.muted }}>
+        <span>{[ep.label || t("programs.noLabel"), ep.releaseDate].filter(Boolean).join(" · ")}</span>
+        {syncing ? (
+          <span title={t("programs.syncingTip")}>
+            <Badge tone="data">{t("programs.syncing")}</Badge>
+          </span>
+        ) : null}
+      </span>
+      {note ? (
+        <span className={css({ fontSize: "12.5px", lineHeight: 1.45, overflowWrap: "anywhere", pointerEvents: "none" })} style={{ color: ac.warn }}>
+          {note}
+        </span>
       ) : null}
-    </>
+    </div>
+  );
+}
+
+/** Today in Phnom Penh as "YYYY-MM-DD" (en-CA formats as ISO). */
+function todayPP(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Phnom_Penh" }).format(new Date());
+}
+
+/** The episode dialog: "New episode" (editing null) or "Edit episode". Keyed
+ *  per episode / per new form, so its fields start fresh each time.
+ *
+ *  It can be CLOSED while a publish runs (WordPress's publish hooks can take
+ *  a minute; nobody should be stuck behind a modal for that). The write keeps
+ *  going; success lands in the list through onSaved as usual, and a failure
+ *  after closing is reported through onBackgroundError. */
+function EpisodeDialog({
+  programId,
+  episodes,
+  seasons,
+  currentSeason,
+  editing,
+  onClose,
+  onTrash,
+  onSaved,
+  onBackgroundError,
+  trashing = false,
+}: {
+  programId: number;
+  episodes: AdminEpisode[];
+  /** The show's WordPress seasons; null = the old typed season number. */
+  seasons: ShowSeason[] | null;
+  /** The tab open in the list: a new episode starts in that season. */
+  currentSeason: number;
+  editing: AdminEpisode | null;
+  onClose: () => void;
+  onTrash: (ep: AdminEpisode) => void;
+  /** This episode is being trashed (the list owns the write). */
+  trashing?: boolean;
+  /** Fires with a fully-formed row so the list can show it immediately. */
+  onSaved: (mode: "created" | "updated", row: AdminEpisode) => void;
+  onBackgroundError: (msg: string) => void;
+}) {
+  const t = useT();
+  const seasonTitle = (s: ShowSeason) => seasonName(s, t);
+  // Create: prefill from the newest labelled episode (same season, next
+  // number). Edit: seed from the list row so the fields aren't empty while the
+  // full episode loads — the row has no video URL and only a display-formatted
+  // date, so the real values arrive from loadEpisodeAction below.
+  const newest = episodes.find((e) => e.season > 0);
+  const [season, setSeason] = useState(String(editing ? editing.season || 1 : (newest?.season ?? 1)));
+
+  // The WordPress season picker (seasons !== null): an index as a string,
+  // "new", or "none" (an episode filed in no season, kept as it is).
+  const initialPick = (() => {
+    if (!seasons) return "none";
+    if (editing) return editing.seasonIndex !== undefined && editing.seasonIndex >= 0 ? String(editing.seasonIndex) : "none";
+    if (seasons.some((s) => s.index === currentSeason)) return String(currentSeason);
+    return seasons.length ? String(seasons[seasons.length - 1].index) : "new";
+  })();
+  const [pick, setPick] = useState(initialPick);
+
+  // The season number the LABEL carries. A season whose name has a number
+  // ("រដូវកាលទី ២") gives it; month-named seasons don't, so the label keeps
+  // the episode's own (or the newest episode's) label season, e.g. Daily
+  // Feed's S2. A new season is one past the highest, like the plugin names it.
+  const labelSeasonFor = (p: string): number => {
+    if (!seasons) return Number(season) || 0;
+    if (p === "new") return nextSeasonNumber(seasons);
+    const s = seasons.find((x) => String(x.index) === p);
+    return (s ? seasonNameNumber(s.name) : null) ?? (editing?.season || newest?.season || 1);
+  };
+  // Next number within that label season (Daily Feed counts on across months).
+  const nextEpisodeFor = (ls: number) => episodes.reduce((top, e) => (e.season === ls ? Math.max(top, e.episode) : top), 0) + 1;
+  // An episode with no number (empty label) starts EMPTY, not at 1: a made-up
+  // 1 looked like WordPress's own number and would be saved as one.
+  const [episode, setEpisode] = useState(editing ? (editing.episode > 0 ? String(editing.episode) : "") : String(seasons ? nextEpisodeFor(labelSeasonFor(initialPick)) : (newest?.episode ?? 0) + 1));
+  const [title, setTitle] = useState(editing?.title ?? "");
+  const [description, setDescription] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
+  const [releaseDate, setReleaseDate] = useState(editing ? "" : todayPP());
+  const [runTime, setRunTime] = useState(editing?.runTime ?? "");
+  // `url` is the small copy the dialog shows; `full` the original, for the
+  // full-screen view (the episode load only carries the medium size).
+  const [thumb, setThumb] = useState<{ id: number; url: string; full: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Editing starts BLOCKED until the real episode lands (see the header note).
+  const [loading, setLoading] = useState(editing !== null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const editingId = editing?.id ?? 0;
+  const fallbackThumb = editing?.thumbnail ?? "";
+
+  useEffect(() => {
+    if (!editingId) return;
+    let cancelled = false;
+    void loadEpisodeAction(editingId).then((res) => {
+      if (cancelled) return;
+      if (!res.ok || !res.episode) {
+        setError(res.error ?? t("programs.epLoadFailed"));
+        setLoadFailed(true);
+        setLoading(false);
+        return;
+      }
+      const e = res.episode;
+      if (e.season) setSeason(String(e.season)); // only shown without a season list
+      if (e.episode) setEpisode(String(e.episode));
+      setTitle(e.title);
+      setDescription(e.description);
+      setVideoUrl(e.videoUrl);
+      setReleaseDate(e.releaseDate);
+      setRunTime(e.runTime);
+      setThumb(e.thumbId ? { id: e.thumbId, url: e.thumbUrl || fallbackThumb, full: fullSizeUrl(e.thumbUrl || fallbackThumb) } : null);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingId, fallbackThumb, t]);
+
+  const submit = async () => {
+    if (busy || loading || loadFailed) return;
+    if (!title.trim()) {
+      setError(t("programs.epTitleFirst"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const fail = (msg: string) => {
+      if (mounted.current) setError(msg);
+      else onBackgroundError(`${title}: ${msg}`);
+    };
+    try {
+      const labelSeason = labelSeasonFor(pick);
+      const epNo = Number(episode) || 0;
+      // Keep the label's shape: the episode's own, or the newest one in the
+      // same label season ("S2:26:E555" → "S2:26:E556").
+      const labelTemplate = editing ? editing.label : (episodes.find((x) => x.season === labelSeason && x.label)?.label ?? newest?.label ?? "");
+      const picked = seasons && pick !== "new" && pick !== "none" ? seasons.find((x) => String(x.index) === pick) : undefined;
+      const seasonPick: SeasonPick = !seasons ? null : pick === "new" ? "new" : picked ? { index: picked.index, name: picked.name } : null;
+      const payload = { season: labelSeason, episode: epNo, title, description, videoUrl, releaseDate, runTime, thumbId: thumb?.id ?? 0, labelTemplate, seasonPick };
+      const res = editing ? await updateEpisodeAction(programId, editing.id, payload) : await createEpisodeAction(programId, payload);
+      if (!res.ok) {
+        fail(res.error ?? t(editing ? "programs.epSaveFailed" : "programs.epPublishFailed"));
+        return;
+      }
+      const iso = releaseDate.split("-");
+      onSaved(editing ? "updated" : "created", {
+        id: editing ? editing.id : (res.id ?? 0),
+        title,
+        label: buildEpisodeLabel(labelTemplate, labelSeason, epNo),
+        season: labelSeason,
+        episode: epNo,
+        // Where the plugin files it: the picked season; a new one lands after
+        // the last (the list shows "New season" until it reloads).
+        seasonIndex: seasons ? (pick === "new" ? seasons.reduce((m, x) => Math.max(m, x.index), -1) + 1 : picked ? picked.index : (editing?.seasonIndex ?? -1)) : undefined,
+        runTime,
+        // The date input holds ISO; the list shows dd.mm.yyyy like the loader.
+        releaseDate: iso.length === 3 ? `${iso[2]}.${iso[1]}.${iso[0]}` : "",
+        thumbnail: thumb?.url || editing?.thumbnail || "",
+        permalink: editing?.permalink ?? "",
+      });
+    } catch (e) {
+      fail(e instanceof Error && e.message ? t("programs.requestFailedMsg", { message: e.message }) : t("programs.requestFailedConsole"));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const ready = !loading && !loadFailed;
+
+  const trashButton = editing ? (
+    <DeleteButton
+      label={t("programs.moveToTrashDots")}
+      armedLabel={t("programs.clickToMoveToTrash")}
+      busyLabel={t("programs.movingToTrash")}
+      busy={trashing}
+      disabled={busy}
+      onConfirm={() => onTrash(editing)}
+    />
+  ) : null;
+
+  return (
+    <Dialog
+      title={editing ? t("programs.editEpisode") : t("action.newEpisode")}
+      sub={editing ? `${editing.label || t("programs.noLabel")} · ${editing.title}` : t("programs.epNewSub")}
+      onClose={onClose}
+      escapeDisabled={picking || viewing || trashing}
+      width={940}
+      footer={
+        ready ? (
+          <>
+            {trashButton}
+            <span className={css({ marginLeft: "auto", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" })}>
+              {busy ? (
+                <span role="status" className={css({ fontSize: "12.5px", lineHeight: 1.45 })} style={{ color: ac.muted }}>
+                  {t("programs.keepsGoing")}
+                </span>
+              ) : null}
+              <Button variant="ghost" onClick={onClose}>{busy ? t("action.close") : t("action.cancel")}</Button>
+              <Button type="submit" form="episode-form" variant="primary" disabled={busy}>
+                {busy ? (editing ? t("status.saving") : t("programs.publishing")) : editing ? t("programs.saveEpisode") : t("programs.publishEpisode")}
+              </Button>
+            </span>
+          </>
+        ) : null
+      }
+    >
+      {!ready ? (
+        <div className={css({ padding: "48px 8px", textAlign: "center", fontSize: "14px" })} style={{ color: loadFailed ? ac.danger : ac.muted }} role={loadFailed ? "alert" : "status"}>
+          {loadFailed ? error : t("programs.loadingEpisode")}
+        </div>
+      ) : (
+        <form
+          id="episode-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          className={css({ display: "flex", flexDirection: "column", gap: "16px" })}
+        >
+          {error ? (
+            <p role="alert" className={css({ margin: 0, padding: "10px 12px", borderRadius: "12px", fontSize: "13px", lineHeight: 1.55 })} style={{ color: ac.danger, background: ac.dangerTint }}>
+              {error}
+            </p>
+          ) : null}
+
+          {/* Owner's plan (2026-11-12, preview "Program Form Layouts"): the
+              thumbnail and the player in a fixed column on the LEFT, the
+              fields beside it, no section headings. Both boxes keep their
+              16:9 size empty or filled, so nothing jumps when a picture is
+              picked or a link pasted. */}
+          <div className={css({ display: "grid", gap: "18px", "@media (min-width: 760px)": { gridTemplateColumns: "300px minmax(0, 1fr)", gap: "24px", alignItems: "start" } })}>
+            <div className={css({ display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 })}>
+              <div>
+                <div className={css({ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", marginBottom: "5px" })}>
+                  <span className={css({ fontSize: "13px", fontWeight: 500 })}>{t("common.thumbnail")}</span>
+                  <span className={css({ fontSize: "12px" })} style={{ color: ac.muted }}>
+                    16:9
+                  </span>
+                </div>
+                <div className={css({ position: "relative" })}>
+                  <button
+                    type="button"
+                    onClick={() => setPicking(true)}
+                    aria-label={thumb ? t("programs.replaceThumb") : t("programs.chooseThumb")}
+                    className={pictureSlotClass}
+                    style={{ width: "100%", aspectRatio: "16 / 9", background: thumb ? ac.surface3 : ac.fill }}
+                  >
+                    {thumb ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element -- admin thumbnail; next/image needs remotePatterns for the S3 host */}
+                        <img src={thumb.url} alt="" />
+                        <ReplaceStrip />
+                      </>
+                    ) : (
+                      <PictureSlotEmpty hint="1280 × 720" />
+                    )}
+                  </button>
+                  {thumb ? (
+                    <PictureButton name="maximize" label={t("programs.viewFullScreen")} onClick={() => setViewing(true)} className={css({ position: "absolute", top: "8px", right: "8px" })} />
+                  ) : null}
+                </div>
+                {thumb ? (
+                  <TextButton tone="muted" size="sm" onClick={() => setThumb(null)} className={css({ marginTop: "6px" })}>
+                    {t("programs.removeThumb")}
+                  </TextButton>
+                ) : null}
+              </div>
+              <div>
+                <div className={css({ fontSize: "13px", fontWeight: 500, marginBottom: "5px" })}>{t("programs.video")}</div>
+                <VideoBox url={videoUrl} title={title} />
+              </div>
+            </div>
+
+            <div className={css({ display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 })}>
+              <Field label={t("common.title")} required>
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("programs.epTitlePlaceholder")} />
+              </Field>
+              <FormGrid>
+                <Field label={t("common.season")}>
+                  {seasons ? (
+                    <Select
+                      value={pick}
+                      onChange={(e) => {
+                        setPick(e.target.value);
+                        // A new episode follows its season's numbering.
+                        if (!editing) setEpisode(String(nextEpisodeFor(labelSeasonFor(e.target.value))));
+                      }}
+                    >
+                      {pick === "none" ? <option value="none">{t("programs.noSeason")}</option> : null}
+                      {seasons.map((s) => (
+                        <option key={s.index} value={String(s.index)}>
+                          {seasonTitle(s)}
+                        </option>
+                      ))}
+                      <option value="new">{t("programs.newSeason")}</option>
+                    </Select>
+                  ) : (
+                    <Input value={season} onChange={(e) => setSeason(e.target.value)} inputMode="numeric" />
+                  )}
+                </Field>
+                <Field label={t("common.episode")}>
+                  <Input value={episode} onChange={(e) => setEpisode(e.target.value)} inputMode="numeric" placeholder={t("programs.numberPlaceholder")} />
+                </Field>
+              </FormGrid>
+              <FormGrid>
+                <Field label={t("common.releaseDate")}>
+                  <Input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} />
+                </Field>
+                <Field label={t("common.duration")} optional>
+                  <Input value={runTime} onChange={(e) => setRunTime(e.target.value)} placeholder="27:18 នាទី" />
+                </Field>
+              </FormGrid>
+              <Field label={t("common.videoUrl")} info={t("programs.videoInfo")}>
+                <Input value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} placeholder="https://vimeo.com/…" />
+              </Field>
+              <Field label={t("common.description")} optional>
+                <Textarea rows={5} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("programs.epDescPlaceholder")} className={css({ lineHeight: 1.7 })} />
+              </Field>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {picking ? (
+        <MediaPicker
+          title={t("programs.epThumbPicker")}
+          onPick={(m) => {
+            setThumb({ id: m.id, url: m.thumb || m.url, full: m.url });
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
+
+      {viewing && thumb ? <Lightbox src={thumb.full} fallback={thumb.url} onClose={() => setViewing(false)} /> : null}
+    </Dialog>
+  );
+}
+
+/* --- video preview (2026-11-06) ------------------------------------------- */
+
+/** The episode's video as the public episode page will play it (same
+ *  resolver, so a link that plays here plays there). Shown as soon as the
+ *  address box holds a link and follows it live, so a new link can be checked
+ *  before saving. No autoplay: it appears on its own, so it waits for a click. */
+/** The player's place, always 16:9: a quiet "paste a link" box until the
+ *  Video URL holds one, then the player (or a note when it can't play). */
+function VideoBox({ url, title }: { url: string; title: string }) {
+  const t = useT();
+  if (url.trim()) return <VideoPreview url={url} title={title} />;
+  return (
+    <div
+      className={css({ display: "grid", placeItems: "center", width: "100%", aspectRatio: "16 / 9", borderRadius: "8px", padding: "12px", textAlign: "center", fontSize: "12.5px", lineHeight: 1.45 })}
+      style={{ background: ac.fill, color: ac.muted }}
+    >
+      <span className={css({ display: "grid", justifyItems: "center", gap: "6px", maxWidth: "240px" })}>
+        <Icon name="programs" size={22} strokeWidth={1.8} />
+        {t("programs.pasteLink")}
+      </span>
+    </div>
+  );
+}
+
+function VideoPreview({ url, title }: { url: string; title: string }) {
+  const t = useT();
+  const video = toVideo({ choice: "", url: url.trim(), attachment: "", embed: "" });
+
+  if (!video || (video.kind !== "vimeo" && video.kind !== "youtube")) {
+    return (
+      <div
+        className={css({ display: "grid", placeItems: "center", width: "100%", aspectRatio: "16 / 9", borderRadius: "8px", padding: "12px", textAlign: "center", fontSize: "12.5px", lineHeight: 1.45 })}
+        style={{ background: ac.warnTint, color: ac.warn }}
+      >
+        {t("programs.cantPlay")}
+      </div>
+    );
+  }
+
+  return (
+    <div className={css({ position: "relative", width: "100%", aspectRatio: "16 / 9", borderRadius: "8px", overflow: "hidden", background: "#000000" })}>
+      <iframe
+        // keyed so a changed link starts a fresh player
+        key={video.src}
+        src={video.src}
+        title={title || t("programs.episodeVideo")}
+        allow="autoplay; fullscreen; picture-in-picture; clipboard-write; encrypted-media; web-share"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+        className={css({ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 })}
+      />
+    </div>
   );
 }
 
 /* --- state 1: no episode collection yet ------------------------------------ */
 
 function CreateShowCard({ programId, programTitle, onCreated }: { programId: number; programTitle: string; onCreated: () => void }) {
+  const t = useT();
   const [confirming, setConfirming] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -342,319 +936,45 @@ function CreateShowCard({ programId, programTitle, onCreated }: { programId: num
     try {
       const res = await createShowAction(programId);
       if (!res.ok) {
-        setError(res.error ?? "Couldn't create the episode collection.");
+        setError(res.error ?? t("programs.collectionFailed"));
         return;
       }
       onCreated();
     } catch (e) {
-      setError(e instanceof Error && e.message ? `Request failed: ${e.message}` : "Request failed — check the server console.");
+      setError(e instanceof Error && e.message ? t("programs.requestFailedMsg", { message: e.message }) : t("programs.requestFailedConsole"));
     } finally {
       setCreating(false);
     }
   };
 
-  return (
-    <BentoCard style={{ padding: "40px", textAlign: "center" }}>
-      {creating ? (
-        <>
-          <span className={css({ display: "inline-flex" })} style={{ animation: "admin-spin 0.9s linear infinite", color: ac.muted }}>
-            <Icon name="refresh" size={18} strokeWidth={1.8} />
-          </span>
-          <div className={css({ fontSize: "14px", fontWeight: 500, marginTop: "10px" })}>Creating the episode collection…</div>
-          <div className={css({ fontSize: "12.5px", marginTop: "6px" })} style={{ color: ac.muted }}>
-            Usually a few seconds — longer on a published program, where WordPress runs slow save
-            hooks. Keep this tab open.
-          </div>
-          <style>{`@keyframes admin-spin { to { transform: rotate(360deg) } }`}</style>
-        </>
-      ) : (
-        <>
-          <div className={css({ fontSize: "14px", fontWeight: 500 })}>No seasons or episodes yet</div>
-          <div className={css({ fontSize: "13px", marginTop: "6px", maxWidth: "520px", marginLeft: "auto", marginRight: "auto" })} style={{ color: ac.muted }}>
-            Episodes live in a collection attached to the program. Create it once, then add
-            seasons and episodes right here.
-          </div>
-          {error ? (
-            <p role="alert" className={css({ fontSize: "12.5px", marginTop: "12px" })} style={{ color: ac.danger }}>{error}</p>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className={css({ marginTop: "16px", height: "36px", padding: "0 18px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", border: "none", color: "var(--colors-admin-accent-fg)", display: "inline-flex", alignItems: "center", gap: "7px", transition: "background .12s", _hover: { background: ac.accentHover } })}
-            style={{ background: ac.accent }}
-          >
-            <Icon name="plus" size={13} strokeWidth={2.2} />
-            Create seasons &amp; episodes
-          </button>
-        </>
-      )}
+  // The program's name sits inside the sentence in bold: split around {title}.
+  const [bodyBefore, bodyAfter = ""] = t("programs.createCollectionBody").split("{title}");
 
+  return (
+    <Surface>
+      <EmptyState
+        icon="programs"
+        title={creating ? t("programs.creatingCollection") : t("programs.noSeasonsYet")}
+        body={
+          creating
+            ? t("programs.creatingBody")
+            : (error ?? t("programs.collectionBody"))
+        }
+        action={
+          creating ? null : (
+            <Button variant="primary" icon="plus" onClick={() => setConfirming(true)}>
+              {t("programs.startList")}
+            </Button>
+          )
+        }
+      />
       {confirming ? (
-        <div className={css({ position: "fixed", inset: 0, zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: "32px" })} style={{ background: ac.overlay }} onClick={() => setConfirming(false)}>
-          <div role="dialog" aria-label="Create episode collection" onClick={(e) => e.stopPropagation()} className={css({ width: "min(440px, 100%)", borderRadius: "14px", padding: "20px", textAlign: "left" })} style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}>
-            <div className={css({ fontSize: "14px", fontWeight: 600 })}>Create the episode collection?</div>
-            <p className={css({ fontSize: "13px", lineHeight: 1.7, marginTop: "10px" })} style={{ color: ac.muted }}>
-              This creates the TV-show collection for <strong>{programTitle}</strong> in WordPress and links
-              it to this program. It only needs to happen once. The collection stays a draft — it&rsquo;s
-              never a page on the site, only the shelf your episodes sit on.
-            </p>
-            <div className={css({ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "16px" })}>
-              <button type="button" onClick={() => setConfirming(false)} className={css({ height: "34px", padding: "0 14px", borderRadius: "8px", fontSize: "13px", cursor: "pointer" })} style={{ background: ac.surface, border: `1px solid ${ac.border}`, color: ac.text }}>
-                Cancel
-              </button>
-              <button type="button" onClick={() => void create()} className={css({ height: "34px", padding: "0 16px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", border: "none", color: "var(--colors-admin-accent-fg)", transition: "background .12s", _hover: { background: ac.accentHover } })} style={{ background: ac.accent }}>
-                Create collection
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog title={t("programs.createCollectionTitle")} confirmLabel={t("programs.createCollection")} tone="default" onConfirm={() => void create()} onCancel={() => setConfirming(false)}>
+          {bodyBefore}
+          <strong style={{ color: ac.text, fontWeight: 600 }}>{programTitle}</strong>
+          {bodyAfter}
+        </ConfirmDialog>
       ) : null}
-    </BentoCard>
-  );
-}
-
-/* --- new-episode dialog ----------------------------------------------------- */
-
-/** Today in Phnom Penh as "YYYY-MM-DD" (en-CA formats as ISO). */
-function todayPP(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Phnom_Penh" }).format(new Date());
-}
-
-function EpisodeDialog({
-  programId,
-  episodes,
-  editing,
-  onClose,
-  onSaved,
-}: {
-  programId: number;
-  episodes: AdminEpisode[];
-  /** The row being edited; null = create a new episode. */
-  editing: AdminEpisode | null;
-  onClose: () => void;
-  /** Fires with a fully-formed row so the list can show it immediately. */
-  onSaved: (mode: "created" | "updated", row: AdminEpisode) => void;
-}) {
-  // Create: prefill from the newest labelled episode (same season, next
-  // number). Edit: seed from the list row so the fields aren't empty while the
-  // full episode loads — the row has no video URL and only a display-formatted
-  // date, so the real values arrive from loadEpisodeAction below.
-  const newest = episodes.find((e) => e.season > 0);
-  const [season, setSeason] = useState(String(editing ? editing.season || 1 : newest?.season ?? 1));
-  const [episode, setEpisode] = useState(String(editing ? editing.episode || 1 : (newest?.episode ?? 0) + 1));
-  const [title, setTitle] = useState(editing?.title ?? "");
-  // The list row carries no description either; it arrives with the load.
-  const [description, setDescription] = useState("");
-  const [videoUrl, setVideoUrl] = useState("");
-  const [releaseDate, setReleaseDate] = useState(editing ? "" : todayPP());
-  const [runTime, setRunTime] = useState(editing?.runTime ?? "");
-  const [thumb, setThumb] = useState<{ id: number; url: string } | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Editing starts blocked until the real episode lands: saving a half-loaded
-  // form would blank the video URL and clear the thumbnail (thumbId 0).
-  const [loading, setLoading] = useState(editing !== null);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  const editingId = editing?.id ?? 0;
-  const fallbackThumb = editing?.thumbnail ?? "";
-
-  useEffect(() => {
-    if (!editingId) return;
-    let cancelled = false;
-    void loadEpisodeAction(editingId).then((res) => {
-      if (cancelled) return;
-      if (!res.ok || !res.episode) {
-        setError(res.error ?? "Couldn't load the episode.");
-        setLoadFailed(true);
-        setLoading(false);
-        return;
-      }
-      const e = res.episode;
-      if (e.season) setSeason(String(e.season));
-      if (e.episode) setEpisode(String(e.episode));
-      setTitle(e.title);
-      setDescription(e.description);
-      setVideoUrl(e.videoUrl);
-      setReleaseDate(e.releaseDate);
-      setRunTime(e.runTime);
-      setThumb(e.thumbId ? { id: e.thumbId, url: e.thumbUrl || fallbackThumb } : null);
-      setLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [editingId, fallbackThumb]);
-
-  const fieldStyle = { background: ac.surface, border: `1px solid ${ac.border}`, color: ac.text } as const;
-  const labelClass = css({ fontSize: "12px", marginBottom: "6px" });
-
-  const submit = async () => {
-    if (busy || loading || loadFailed) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const payload = {
-        season: Number(season) || 0,
-        episode: Number(episode) || 0,
-        title,
-        description,
-        videoUrl,
-        releaseDate,
-        runTime,
-        thumbId: thumb?.id ?? 0,
-      };
-      const res = editing
-        ? await updateEpisodeAction(programId, editing.id, payload)
-        : await createEpisodeAction(programId, payload);
-      if (!res.ok) {
-        setError(res.error ?? `Couldn't ${editing ? "save" : "create"} the episode.`);
-        return;
-      }
-      const iso = releaseDate.split("-");
-      onSaved(editing ? "updated" : "created", {
-        id: editing ? editing.id : (res.id ?? 0),
-        title,
-        label: `S${Number(season)}:E${Number(episode)}`,
-        season: Number(season) || 0,
-        episode: Number(episode) || 0,
-        runTime,
-        // The date input holds ISO; the list shows dd.mm.yyyy like the loader.
-        releaseDate: iso.length === 3 ? `${iso[2]}.${iso[1]}.${iso[0]}` : "",
-        thumbnail: thumb?.url || editing?.thumbnail || "",
-        permalink: editing?.permalink ?? "",
-      });
-    } catch (e) {
-      setError(e instanceof Error && e.message ? `Request failed: ${e.message}` : "Request failed — check the server console.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className={css({ position: "fixed", inset: 0, zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: "32px" })} style={{ background: ac.overlay }} onClick={onClose}>
-      <div
-        role="dialog"
-        aria-label={editing ? "Edit episode" : "New episode"}
-        onClick={(e) => e.stopPropagation()}
-        className={css({ width: "min(480px, 100%)", maxHeight: "100%", overflowY: "auto", borderRadius: "14px" })}
-        style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowMd }}
-      >
-        <div className={css({ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 18px" })} style={{ borderBottom: `1px solid ${ac.border}` }}>
-          <span className={css({ fontSize: "14px", fontWeight: 600 })}>{editing ? "Edit episode" : "New episode"}</span>
-          <button type="button" onClick={onClose} aria-label="Close" className={css({ width: "28px", height: "28px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", background: "transparent", _hover: { background: ac.surfaceHover } })} style={{ color: ac.muted }}>
-            <Icon name="x" size={12} strokeWidth={2.2} />
-          </button>
-        </div>
-
-        {loading ? (
-          <div className={css({ padding: "44px", textAlign: "center" })}>
-            <span className={css({ display: "inline-flex" })} style={{ animation: "admin-spin 0.9s linear infinite", color: ac.muted }}>
-              <Icon name="refresh" size={16} strokeWidth={1.8} />
-            </span>
-            <div className={css({ fontSize: "13px", marginTop: "8px" })} style={{ color: ac.muted }}>Loading episode…</div>
-            <style>{`@keyframes admin-spin { to { transform: rotate(360deg) } }`}</style>
-          </div>
-        ) : loadFailed ? (
-          <div className={css({ padding: "28px", textAlign: "center" })}>
-            <p role="alert" className={css({ fontSize: "13px", margin: 0 })} style={{ color: ac.danger }}>{error}</p>
-            <button type="button" onClick={onClose} className={css({ marginTop: "16px", height: "34px", padding: "0 16px", borderRadius: "8px", fontSize: "13px", cursor: "pointer" })} style={fieldStyle}>
-              Close
-            </button>
-          </div>
-        ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-          className={css({ display: "flex", flexDirection: "column", gap: "14px", padding: "18px" })}
-        >
-          <div className={css({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" })}>
-            <div>
-              <div className={labelClass} style={{ color: ac.muted }}>Season</div>
-              <input value={season} onChange={(e) => setSeason(e.target.value)} inputMode="numeric" className={fieldClass} style={fieldStyle} />
-            </div>
-            <div>
-              <div className={labelClass} style={{ color: ac.muted }}>Episode number</div>
-              <input value={episode} onChange={(e) => setEpisode(e.target.value)} inputMode="numeric" className={fieldClass} style={fieldStyle} />
-            </div>
-          </div>
-          <div>
-            <div className={labelClass} style={{ color: ac.muted }}>Title</div>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className={fieldClass} style={fieldStyle} />
-          </div>
-          <div>
-            <div className={labelClass} style={{ color: ac.muted }}>Description</div>
-            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Shown in the Description box under the player" className={css({ width: "100%", padding: "8px 11px", borderRadius: "8px", fontSize: "13px", lineHeight: 1.6, resize: "vertical" })} style={fieldStyle} />
-          </div>
-          <div>
-            <div className={labelClass} style={{ color: ac.muted }}>Video URL</div>
-            <input value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} placeholder="https://vimeo.com/… or https://youtu.be/…" className={fieldClass} style={{ ...fieldStyle, fontFamily: "ui-monospace, monospace" }} />
-          </div>
-          <div className={css({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" })}>
-            <div>
-              <div className={labelClass} style={{ color: ac.muted }}>Release date</div>
-              <input value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} placeholder="YYYY-MM-DD" className={fieldClass} style={fieldStyle} />
-            </div>
-            <div>
-              <div className={labelClass} style={{ color: ac.muted }}>Duration</div>
-              <input value={runTime} onChange={(e) => setRunTime(e.target.value)} placeholder="27:18 នាទី" className={fieldClass} style={fieldStyle} />
-            </div>
-          </div>
-          <div>
-            <div className={labelClass} style={{ color: ac.muted }}>Thumbnail</div>
-            <div className={css({ display: "flex", alignItems: "center", gap: "10px" })}>
-              {thumb ? (
-                // eslint-disable-next-line @next/next/no-img-element -- admin thumbnail; next/image needs remotePatterns for the S3 host
-                <img src={thumb.url} alt="" style={{ width: 84, height: 48, objectFit: "cover", borderRadius: 6, border: `1px solid ${ac.border}` }} />
-              ) : (
-                <div style={{ width: 84, height: 48, borderRadius: 6, background: ac.skeleton, border: `1px dashed ${ac.borderStrong}` }} />
-              )}
-              <button type="button" onClick={() => setPicking(true)} className={css({ height: "32px", padding: "0 12px", borderRadius: "8px", fontSize: "12.5px", cursor: "pointer", transition: "border-color .12s", _hover: { borderColor: ac.borderStrong } })} style={fieldStyle}>
-                {thumb ? "Change" : "Choose or upload"}
-              </button>
-              {thumb ? (
-                <button type="button" onClick={() => setThumb(null)} className={css({ height: "32px", padding: "0 10px", borderRadius: "8px", fontSize: "12.5px", cursor: "pointer", background: "transparent", border: "none" })} style={{ color: ac.muted }}>
-                  Remove
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <div className={css({ fontSize: "11.5px", lineHeight: 1.6 })} style={{ color: ac.faint }}>
-            {editing
-              ? "Saving a published episode runs WordPress's slow publish hooks, so this can take a while. Renumbering doesn't change the episode's public URL."
-              : "The episode publishes immediately (drafts don't appear in episode lists) and can take a while to save — WordPress runs slow hooks on publish."}
-          </div>
-
-          {error ? (
-            <p role="alert" className={css({ fontSize: "12.5px", margin: 0 })} style={{ color: ac.danger }}>{error}</p>
-          ) : null}
-
-          <div className={css({ display: "flex", justifyContent: "flex-end", gap: "8px" })}>
-            <button type="button" onClick={onClose} className={css({ height: "36px", padding: "0 14px", borderRadius: "8px", fontSize: "13px", cursor: "pointer" })} style={fieldStyle}>
-              Cancel
-            </button>
-            <button type="submit" disabled={busy} className={css({ height: "36px", padding: "0 18px", borderRadius: "8px", fontSize: "13px", fontWeight: 600, cursor: "pointer", border: "none", color: "var(--colors-admin-accent-fg)", transition: "background .12s", _hover: { background: ac.accentHover } })} style={{ background: ac.accent, opacity: busy ? 0.7 : 1 }}>
-              {busy ? (editing ? "Saving…" : "Publishing…") : editing ? "Save episode" : "Publish episode"}
-            </button>
-          </div>
-        </form>
-        )}
-      </div>
-
-      {picking ? (
-        <MediaPicker
-          title="Episode thumbnail"
-          onPick={(m) => {
-            setThumb({ id: m.id, url: m.thumb || m.url });
-            setPicking(false);
-          }}
-          onClose={() => setPicking(false)}
-        />
-      ) : null}
-    </div>
+    </Surface>
   );
 }

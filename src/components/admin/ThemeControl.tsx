@@ -1,32 +1,35 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Segmented } from "./ui";
+import { cx, css } from "@/styled-system/css";
+import { segButton, segOnStyle } from "./ui";
+import { SegThumb } from "./SegThumb";
+import { Icon, type IconName } from "./icons";
+import { useT } from "./i18n";
+import type { MessageKey } from "@/lib/i18n";
 
 /* -------------------------------------------------------------------------- *
- * Theme control. Lived in AdminTopBar until that bar was removed; it now sits
- * in the sidebar foot, and is a segmented switcher rather than a cycling icon
- * button — three visible options beat one button whose next state you have to
- * remember.
+ * Theme control: Light / Dark / System, in the sidebar foot.
  *
  * This reuses the SITE's existing mechanism rather than adding a second one:
- * the root layout already ships a pre-paint script that reads `ams-theme` from
+ * the root layout ships a pre-paint script that reads `ams-theme` from
  * localStorage and stamps `data-theme` on <html>, and the public header's
- * ThemeToggle already writes that key. Two mechanisms would fight over the same
- * attribute. `auto` therefore means what it means on the public site — the
- * visitor's CLOCK, dark from 18:00 to 06:00 — and autoIsDark() below must stay
- * in step with the copy in src/app/layout.tsx.
+ * ThemeToggle writes the same key. Two mechanisms would fight over the same
+ * attribute.
+ *
+ * "system" follows the OS light/dark setting, live (2026-11-05, owner's call).
+ * It replaced "auto", which followed the CLOCK (dark 18:00–06:00); a stored
+ * "auto" is read as "system", so nobody's saved choice breaks. The same rule
+ * lives in src/app/layout.tsx and src/components/layout/ThemeToggle.tsx — keep
+ * the three in step.
  * -------------------------------------------------------------------------- */
 
-type Mode = "light" | "dark" | "auto";
+type Mode = "light" | "dark" | "system";
 
-const autoIsDark = () => {
-  const h = new Date().getHours();
-  return h >= 18 || h < 6;
-};
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function applyTheme(mode: Mode) {
-  const dark = mode === "auto" ? autoIsDark() : mode === "dark";
+  const dark = mode === "system" ? window.matchMedia(DARK_QUERY).matches : mode === "dark";
   const root = document.documentElement;
   if (dark) root.setAttribute("data-theme", "dark");
   else root.removeAttribute("data-theme");
@@ -41,22 +44,31 @@ function applyTheme(mode: Mode) {
  * corrects itself.
  *
  * `storage` only fires in OTHER documents, so same-tab writes notify through
- * our own listener set. */
+ * our own listener set. The OS setting is watched here too: while the mode is
+ * "system", a flip of the OS (macOS at sunset) repaints straight away. */
 let listeners: (() => void)[] = [];
 
 function subscribeTheme(cb: () => void) {
   listeners.push(cb);
+  const mql = window.matchMedia(DARK_QUERY);
+  const onOsChange = () => {
+    if (readMode() === "system") applyTheme("system");
+  };
   window.addEventListener("storage", cb);
+  mql.addEventListener("change", onOsChange);
   return () => {
-    listeners = listeners.filter(l => l !== cb);
+    listeners = listeners.filter((l) => l !== cb);
     window.removeEventListener("storage", cb);
+    mql.removeEventListener("change", onOsChange);
   };
 }
 
 function readMode(): Mode {
   try {
     const v = localStorage.getItem("ams-theme");
-    return v === "dark" || v === "auto" ? v : "light";
+    if (v === "dark") return "dark";
+    if (v === "system" || v === "auto") return "system";
+    return "light";
   } catch {
     return "light";
   }
@@ -74,17 +86,59 @@ function writeMode(mode: Mode) {
     // private mode / storage disabled — the attribute still applies for now
   }
   applyTheme(mode);
-  listeners.forEach(l => l());
+  listeners.forEach((l) => l());
 }
 
-const OPTIONS: { value: Mode; label: string }[] = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "auto", label: "Auto" },
+const OPTIONS: { value: Mode; labelKey: MessageKey }[] = [
+  { value: "light", labelKey: "theme.light" },
+  { value: "dark", labelKey: "theme.dark" },
+  { value: "system", labelKey: "theme.system" },
 ];
 
-export default function ThemeControl() {
-  const mode = useSyncExternalStore(subscribeTheme, readMode, serverMode);
+const ICONS: Record<Mode, IconName> = { light: "sun", dark: "moon", system: "monitor" };
 
-  return <Segmented<Mode> value={mode} options={OPTIONS} onChange={writeMode} size="sm" stretch ariaLabel="Colour theme" />;
+/** Icons only (sun / moon / screen), each pill with its name as a tooltip and
+ *  an aria-label. In a ROW in the sidebar foot, beside the language (owner's
+ *  pick "A", 2026-11-12: it used to be a full-width row of words);
+ *  `vertical` stacks them for the slim (72px) sidebar. */
+export default function ThemeControl({ vertical = false }: { vertical?: boolean }) {
+  const mode = useSyncExternalStore(subscribeTheme, readMode, serverMode);
+  const t = useT();
+  const options = OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }));
+
+  return (
+    <div
+      role="group"
+      aria-label={t("theme.label")}
+      className={cx(
+        css({ position: "relative", display: "inline-flex", flex: "none", borderRadius: "999px", background: "var(--colors-admin-fill)" }),
+        // In the row the pills touch (no gap): the language beside them needs
+        // every pixel of the 264px foot.
+        vertical ? css({ flexDirection: "column", gap: "2px", padding: "3px" }) : css({ padding: "4px" }),
+      )}
+    >
+      <SegThumb active={mode} />
+      {options.map((o) => {
+        const on = o.value === mode;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={on}
+            aria-label={o.label}
+            title={o.label}
+            onClick={() => writeMode(o.value)}
+            className={cx(
+              segButton,
+              css({ padding: 0, _focusVisible: { outline: "2px solid var(--colors-admin-focus)", outlineOffset: "2px" } }),
+              vertical ? css({ width: "30px", height: "26px" }) : css({ width: "32px", height: "32px" }),
+            )}
+            style={on ? segOnStyle : undefined}
+          >
+            <Icon name={ICONS[o.value]} size={vertical ? 14 : 16} strokeWidth={2} />
+          </button>
+        );
+      })}
+    </div>
+  );
 }

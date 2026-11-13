@@ -18,6 +18,8 @@ export interface TagItem {
   count: number;
 }
 
+import type { TagSort } from "./constants";
+
 export interface TagListResult {
   items: TagItem[];
   total: number;
@@ -27,18 +29,18 @@ export interface TagListResult {
 
 /** `token` = explicit session token from the BFF route; omitted, the cookie
  *  is read here. */
-export async function listTags(params: { page?: number; perPage?: number; search?: string } = {}, token?: string): Promise<TagListResult> {
+export async function listTags(params: TagListParams = {}, token?: string): Promise<TagListResult> {
   const page = Math.max(1, params.page ?? 1);
-  // Search matches by relevance; otherwise show the most-used tags first.
   const search = params.search?.trim();
+  const sort = params.sort ?? "used";
   const { data, total, totalPages } = await adminFetch<RawTag[]>("/wp/v2/tags", {
     token,
     query: {
       page,
       per_page: params.perPage ?? 20,
       search,
-      orderby: search ? "count" : "count",
-      order: "desc",
+      orderby: sort === "name" ? "name" : "count",
+      order: sort === "used" ? "desc" : "asc",
       _fields: "id,name,slug,count",
     },
   });
@@ -50,7 +52,7 @@ export async function listTags(params: { page?: number; perPage?: number; search
   };
 }
 
-type TagListParams = { page?: number; perPage?: number; search?: string };
+type TagListParams = { page?: number; perPage?: number; search?: string; sort?: TagSort };
 
 /** The same page of tags from the fast path — same row shape, same mapping. */
 export async function listTagsFast(params: TagListParams = {}, token?: string): Promise<TagListResult> {
@@ -72,8 +74,14 @@ export async function listTagsFast(params: TagListParams = {}, token?: string): 
   };
 }
 
-/** The read the BFF should call: fast path first, WP REST if unavailable. */
+/** The read the BFF should call: fast path first, WP REST if unavailable.
+ *
+ *  A–Z and least-used go STRAIGHT to WP REST (~4s): fast.php's `tags`
+ *  resource only knows most-used order, and it drops parameters it does not
+ *  know rather than refusing them — sending it a sort would return a
+ *  plausible, wrong list (project-context §4, "version drift is silent"). */
 export function readTags(params: TagListParams = {}, token?: string): Promise<TagListResult> {
+  if (params.sort && params.sort !== "used") return listTags(params, token);
   return withRestFallback(
     "tags",
     () => listTagsFast(params, token),

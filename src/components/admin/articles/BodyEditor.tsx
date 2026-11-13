@@ -9,6 +9,7 @@ import { css } from "@/styled-system/css";
 import { ac } from "../tokens";
 import { Icon, type IconName } from "../icons";
 import MediaPicker from "../MediaPicker";
+import { useT } from "../i18n";
 
 // TipTap rich-text editor for article bodies. Produces clean semantic HTML for
 // `post_content` (paragraphs, h2/h3, lists, quotes, links, images) — the same
@@ -66,6 +67,7 @@ export default function BodyEditor({
   initialHtml: string;
   register: (h: BodyEditorHandle | null) => void;
 }) {
+  const t = useT();
   const dirtyRef = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -85,7 +87,7 @@ export default function BodyEditor({
         },
       }),
       TiptapImage,
-      Placeholder.configure({ placeholder: "Write the story…" }),
+      Placeholder.configure({ placeholder: t("articles.body.placeholder") }),
     ],
     content: initialHtml,
     onUpdate: () => {
@@ -134,7 +136,7 @@ export default function BodyEditor({
     const prev = (editor.getAttributes("link").href as string | undefined) ?? "";
     // window.prompt is deliberate v1 plumbing — a one-field modal with extra
     // state buys nothing for an internal tool.
-    const url = window.prompt("Link URL (empty removes the link)", prev || "https://");
+    const url = window.prompt(t("articles.body.linkPrompt"), prev || "https://");
     if (url === null) return;
     const href = url.trim();
     if (!href || href === "https://") {
@@ -151,22 +153,22 @@ export default function BodyEditor({
         className={css({ position: "sticky", top: "56px", zIndex: 20, display: "flex", alignItems: "center", gap: "2px", padding: "6px 8px", borderRadius: "10px", flexWrap: "wrap" })}
         style={{ background: ac.surface, border: `1px solid ${ac.border}`, boxShadow: ac.shadowSm }}
       >
-        <ToolBtn icon="bold" label="Bold" active={state?.bold} onClick={() => editor.chain().focus().toggleBold().run()} />
-        <ToolBtn icon="italic" label="Italic" active={state?.italic} onClick={() => editor.chain().focus().toggleItalic().run()} />
-        <ToolBtn icon="strike" label="Strikethrough" active={state?.strike} onClick={() => editor.chain().focus().toggleStrike().run()} />
+        <ToolBtn icon="bold" label={t("articles.body.bold")} active={state?.bold} onClick={() => editor.chain().focus().toggleBold().run()} />
+        <ToolBtn icon="italic" label={t("articles.body.italic")} active={state?.italic} onClick={() => editor.chain().focus().toggleItalic().run()} />
+        <ToolBtn icon="strike" label={t("articles.body.strike")} active={state?.strike} onClick={() => editor.chain().focus().toggleStrike().run()} />
         <Divider />
-        <ToolBtn text="H2" label="Heading" active={state?.h2} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} />
-        <ToolBtn text="H3" label="Subheading" active={state?.h3} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} />
-        <ToolBtn icon="quote" label="Blockquote" active={state?.blockquote} onClick={() => editor.chain().focus().toggleBlockquote().run()} />
+        <ToolBtn text="H2" label={t("articles.body.heading")} active={state?.h2} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} />
+        <ToolBtn text="H3" label={t("articles.body.subheading")} active={state?.h3} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} />
+        <ToolBtn icon="quote" label={t("articles.body.quote")} active={state?.blockquote} onClick={() => editor.chain().focus().toggleBlockquote().run()} />
         <Divider />
-        <ToolBtn icon="list" label="Bullet list" active={state?.bulletList} onClick={() => editor.chain().focus().toggleBulletList().run()} />
-        <ToolBtn icon="orderedList" label="Numbered list" active={state?.orderedList} onClick={() => editor.chain().focus().toggleOrderedList().run()} />
+        <ToolBtn icon="list" label={t("articles.body.bullets")} active={state?.bulletList} onClick={() => editor.chain().focus().toggleBulletList().run()} />
+        <ToolBtn icon="orderedList" label={t("articles.body.numbered")} active={state?.orderedList} onClick={() => editor.chain().focus().toggleOrderedList().run()} />
         <Divider />
-        <ToolBtn icon="link" label="Link" active={state?.link} onClick={editLink} />
-        <ToolBtn icon="media" label="Insert image" onClick={() => setPickerOpen(true)} />
+        <ToolBtn icon="link" label={t("articles.body.link")} active={state?.link} onClick={editLink} />
+        <ToolBtn icon="media" label={t("articles.body.insertImage")} onClick={() => setPickerOpen(true)} />
         <div className={css({ flex: 1 })} />
-        <ToolBtn icon="undo" label="Undo" disabled={!state?.canUndo} onClick={() => editor.chain().focus().undo().run()} />
-        <ToolBtn icon="redo" label="Redo" disabled={!state?.canRedo} onClick={() => editor.chain().focus().redo().run()} />
+        <ToolBtn icon="undo" label={t("articles.gb.undo")} disabled={!state?.canUndo} onClick={() => editor.chain().focus().undo().run()} />
+        <ToolBtn icon="redo" label={t("articles.gb.redo")} disabled={!state?.canRedo} onClick={() => editor.chain().focus().redo().run()} />
       </div>
 
       <div className={css({ marginTop: "14px" })} style={{ color: ac.sub }}>
@@ -175,7 +177,7 @@ export default function BodyEditor({
 
       {pickerOpen ? (
         <MediaPicker
-          title="Insert image"
+          title={t("articles.body.insertImage")}
           onClose={() => setPickerOpen(false)}
           onPick={(m) => {
             editor.chain().focus().setImage({ src: m.url, alt: m.alt }).run();

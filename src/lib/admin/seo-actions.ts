@@ -13,6 +13,7 @@ import { revalidateTag } from "next/cache";
 import { updatePost } from "./post-edit";
 import { AdminAuthError, AdminApiError } from "./client";
 import { safeTag } from "@/lib/api/client";
+import { getT } from "@/lib/i18n/server";
 
 export interface SeoSaveResult {
   ok: boolean;
@@ -40,12 +41,10 @@ export async function saveSeoAction(
     return { ok: true };
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");
+    const t = await getT();
     return {
       ok: false,
-      error:
-        e instanceof AdminApiError
-          ? "WordPress rejected the save. Check your permissions and try again."
-          : "Couldn't save. Please try again.",
+      error: e instanceof AdminApiError ? t("articles.action.rejected") : t("articles.action.saveFailed"),
     };
   }
 }

@@ -65,8 +65,12 @@ import "./gutenberg-overrides.css";
 import { css, cx } from "@/styled-system/css";
 import { ac, publishedPageBg } from "../tokens";
 import { Icon, type IconName } from "../icons";
+import { Button, IconButton, iconButtonClass, segButton, segOnStyle, segTrack } from "../ui";
+import { SegThumb } from "../SegThumb";
 import { amsMediaUpload, ensureMediaUploadBridge } from "./media-upload-bridge";
 import type { BodyEditorHandle } from "./BodyEditor";
+import { useT } from "../i18n";
+import type { MessageKey } from "@/lib/i18n";
 
 // THE REAL GUTENBERG, not an imitation of it. @wordpress/block-editor is the
 // same package wp-admin runs, so the canvas, the block toolbar, the slash
@@ -284,6 +288,7 @@ export default function GutenbergEditor({
   belowDocument?: React.ReactNode;
 }) {
   ensureBlocks();
+  const t = useT();
 
   /** A NEW article opens on the newsroom's 10px opener plus an empty paragraph
    *  (see spacers.ts — 25 of 25 live articles start that way). An EXISTING one
@@ -388,7 +393,8 @@ export default function GutenbergEditor({
       // offered "Insert from URL". Uploads go through our route handler; the
       // library button opens our picker via the editor.MediaUpload filter.
       // Both halves live in media-upload-bridge.tsx.
-      mediaUpload: amsMediaUpload,
+      mediaUpload: (args: Parameters<typeof amsMediaUpload>[0]) =>
+        amsMediaUpload({ ...args, uploadFailed: (name) => t("articles.gb.uploadFailed", { name }) }),
       canLockBlocks: false,
       // Theme.json-style feature flags. BlockEditorProvider merges in NO
       // defaults (wp-admin gets the classic-theme defaults from the server),
@@ -407,13 +413,16 @@ export default function GutenbergEditor({
       // (rootClientId/insertionIndex), so coerce rather than store the value.
       __experimentalSetIsInserterOpened: (v: unknown) => setInserterOpen(!!v),
     }),
-    [],
+    [t],
   );
 
   useEffect(() => {
     const handle: BodyEditorHandle = {
       // serialize() emits canonical block markup — the same bytes wp-admin
-      // would write for the same document.
+      // would write for the same document. withClosingSpacer closes it on the
+      // id="spacer-last" 30px spacer at this point and nowhere else — a
+      // serialize-time copy, so the canvas never shows a block it did not
+      // put there and the author's own edits are never fought.
       getHtml: () => (blocksRef.current.length ? serialize(withClosingSpacer(blocksRef.current)) : ""),
       isDirty: () => dirtyRef.current,
     };
@@ -429,7 +438,9 @@ export default function GutenbergEditor({
   }, [register]);
 
   return (
-    <div className={css({ position: "relative" })}>
+    // `ams-gb` scopes the WordPress overrides (gutenberg-overrides.css),
+    // including WP's own theme colour, which is set to the admin's accent (teal) there.
+    <div className={cx("ams-gb", css({ position: "relative" }))}>
       {/* One provider around EVERYTHING that reads block state: the docked
           toolbar, the canvas and the inspector all subscribe to the same
           store, so none of them can sit outside it. */}
@@ -456,7 +467,12 @@ export default function GutenbergEditor({
                 old version mixed 30px controls with WP's 40px toolbar buttons
                 inside a wrapping row, which measured 44px empty and 108px with
                 a block selected (three rows of misaligned icons). */}
-            <div className={cx("ams-editor-band", bandClass)} style={{ background: ac.surface, borderBottom: `1px solid ${ac.border}` }}>
+            {/* The band is the BOTTOM HALF of the floating card the top bar
+                starts (2026-11-10). Its sticky wrapper carries the 12px of grey
+                under the card, so the document scrolls out of sight under a
+                solid edge instead of showing between the card and the panels. */}
+            <div className={bandWrapClass} style={{ background: ac.canvas }}>
+            <div className={cx("ams-editor-band", bandClass)} style={{ background: ac.surface, borderRadius: "0 0 16px 16px", boxShadow: ac.shadowSm }}>
               {/* Opens the FULL panel, as wp-admin's header + does. It used to
                   open WP's quick-inserter popover, which shows six blocks and
                   no way to reach the rest — the "Browse all" button that would
@@ -466,12 +482,19 @@ export default function GutenbergEditor({
                 type="button"
                 onClick={() => setInserterOpen((v) => !v)}
                 aria-expanded={inserterOpen}
-                aria-label="Add block"
-                title="Add block"
-                className={css({ display: "flex", alignItems: "center", justifyContent: "center", width: "40px", height: "40px", flex: "none", cursor: "pointer", border: "none", color: "var(--colors-admin-accent-fg)", transition: "transform .12s" })}
-                style={{ background: ac.accent, transform: inserterOpen ? "rotate(45deg)" : "none" }}
+                aria-label={t("articles.gb.addBlock")}
+                title={t("articles.gb.addBlock")}
+                // The round blue icon button (design system, 2026-11-12). Open, only the
+                // ICON turns 45° into an ×; turning the whole square drew a
+                // diamond.
+                className={iconButtonClass("primary", "lg")}
               >
-                <Icon name="plus" size={16} strokeWidth={2.2} />
+                <span
+                  className={css({ display: "flex", _motionSafe: { transition: "transform .18s token(easings.adminOut)" } })}
+                  style={{ transform: inserterOpen ? "rotate(45deg)" : "none" }}
+                >
+                  <Icon name="plus" size={16} strokeWidth={2.2} />
+                </span>
               </button>
               <span className={dividerClass} style={{ background: ac.border }} />
 
@@ -479,28 +502,8 @@ export default function GutenbergEditor({
                   are NOT here any more — they float over the block they act on
                   (see settings.hasFixedToolbar), which is also what gives text
                   blocks their drag handle back. */}
-              <button
-                type="button"
-                onClick={undo}
-                disabled={!canUndo}
-                aria-label="Undo"
-                title="Undo"
-                className={bandIconBtnClass}
-                style={{ color: canUndo ? ac.text : ac.faint, cursor: canUndo ? "pointer" : "default" }}
-              >
-                <Icon name="undo" size={17} strokeWidth={1.9} />
-              </button>
-              <button
-                type="button"
-                onClick={redo}
-                disabled={!canRedo}
-                aria-label="Redo"
-                title="Redo"
-                className={bandIconBtnClass}
-                style={{ color: canRedo ? ac.text : ac.faint, cursor: canRedo ? "pointer" : "default" }}
-              >
-                <Icon name="redo" size={17} strokeWidth={1.9} />
-              </button>
+              <IconButton name="undo" label={t("articles.gb.undo")} size="lg" onClick={undo} disabled={!canUndo} />
+              <IconButton name="redo" label={t("articles.gb.redo")} size="lg" onClick={redo} disabled={!canRedo} />
 
               <div className={css({ flex: 1 })} />
 
@@ -508,31 +511,24 @@ export default function GutenbergEditor({
                   canvas is inline, so this shows how the copy breaks at each
                   width, not the front-end's own responsive CSS. "Open" is the
                   real thing, in a new tab. */}
-              <div className={css({ display: "flex", gap: "2px", padding: "2px", borderRadius: "8px", flex: "none" })} style={{ background: ac.canvas, border: `1px solid ${ac.border}` }}>
+              <div role="group" aria-label={t("articles.gb.previewWidth")} className={cx(segTrack, css({ flex: "none" }))}>
+                <SegThumb active={device} />
                 {DEVICES.map((d) => (
                   <button
                     key={d.id}
                     type="button"
                     onClick={() => setDevice(d.id)}
                     aria-pressed={device === d.id}
-                    title={`${d.label} — ${d.width}px column`}
-                    aria-label={d.label}
-                    className={css({ width: "32px", height: "32px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "none", transition: "background .12s" })}
-                    style={{ background: device === d.id ? ac.surface : "transparent", color: device === d.id ? ac.text : ac.muted }}
+                    title={t("articles.gb.deviceTitle", { label: t(d.label), width: d.width })}
+                    aria-label={t(d.label)}
+                    className={cx(segButton, css({ width: "36px", height: "32px", padding: 0 }))}
+                    style={device === d.id ? segOnStyle : undefined}
                   >
-                    <Icon name={d.icon} size={15} strokeWidth={1.8} />
+                    <Icon name={d.icon} size={15} strokeWidth={1.9} />
                   </button>
                 ))}
                 {previewHref ? (
-                  <a
-                    href={previewHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Preview in new tab"
-                    aria-label="Preview in new tab"
-                    className={css({ width: "32px", height: "32px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", transition: "background .12s", _hover: { background: ac.surface } })}
-                    style={{ color: ac.muted }}
-                  >
+                  <a href={previewHref} target="_blank" rel="noreferrer" title={t("articles.gb.previewTab")} aria-label={t("articles.gb.previewTab")} className={iconButtonClass("ghost", "sm", css({ position: "relative", zIndex: 1 }))}>
                     <Icon name="external" size={14} strokeWidth={1.9} />
                   </a>
                 ) : null}
@@ -541,24 +537,26 @@ export default function GutenbergEditor({
               {/* One toggle for the whole column, not a "Block settings"
                   button: the panel it opens now holds the article's own
                   settings too, and the tabs inside it choose between them. */}
-              <button
-                type="button"
+              <Button
+                size="lg"
+                variant={sidebarOpen ? "secondary" : "ghost"}
+                icon="settings"
                 onClick={() => setSidebarOpen((v) => !v)}
                 aria-pressed={sidebarOpen}
-                aria-label={sidebarOpen ? "Hide the settings sidebar" : "Show the settings sidebar"}
-                className={bandBtnClass}
-                style={{ background: sidebarOpen ? ac.canvas : "transparent", border: `1px solid ${ac.border}`, color: sidebarOpen ? ac.text : ac.muted }}
+                aria-label={t(sidebarOpen ? "articles.gb.hideSidebar" : "articles.gb.showSidebar")}
+                className={css({ flex: "none" })}
               >
-                <Icon name="settings" size={15} strokeWidth={1.9} />Settings
-              </button>
+                {t("articles.gb.settings")}
+              </Button>
+            </div>
             </div>
 
-            <div className={css({ display: "flex", alignItems: "flex-start", minHeight: 0 })}>
+            <div className={css({ display: "flex", alignItems: "flex-start", gap: "12px", minHeight: 0 })}>
               {inserterOpen ? (
                 // The block library, docked LEFT like wp-admin's. Same sticky
                 // treatment as the inspector on the right, for the same reason:
                 // this admin scrolls the document, not an app frame.
-                <aside className={inserterPanelClass} style={{ background: ac.surface, borderRight: `1px solid ${ac.border}` }}>
+                <aside className={cx("ams-gb-inserter", inserterPanelClass)} style={{ background: ac.surface, boxShadow: ac.shadowSm }}>
                   {/* No header of our own: the Library renders its OWN close
                       button ("Close Block Inserter") beside the tabs, so adding
                       one gave the panel two. Wiring onClose makes WP's work.
@@ -621,50 +619,42 @@ export default function GutenbergEditor({
                 // app frame), so a full-height flex child would have no height
                 // to fill. Sticky gives the docked feel without changing the
                 // shell's scroll model.
-                <aside className={sidebarClass} style={{ background: ac.surface, borderLeft: `1px solid ${ac.border}` }}>
-                  <div className={sidebarTabsClass} style={{ background: ac.surface, borderBottom: `1px solid ${ac.border}` }}>
-                    <div className={css({ display: "flex", gap: "2px" })} role="tablist" aria-label="Editor settings">
-                      {SIDEBAR_TABS.map((t) => {
-                        const on = sidebarTab === t.key;
+                <aside className={sidebarClass} style={{ background: ac.surface, boxShadow: ac.shadowSm }}>
+                  <div className={sidebarTabsClass} style={{ background: ac.surface, borderBottom: `1px solid ${ac.rowLine}` }}>
+                    <div className={css({ display: "flex", gap: "2px" })} role="tablist" aria-label={t("articles.gb.editorSettings")}>
+                      {SIDEBAR_TABS.map((tab) => {
+                        const on = sidebarTab === tab.key;
                         return (
                           <button
-                            key={t.key}
+                            key={tab.key}
                             type="button"
                             role="tab"
                             aria-selected={on}
-                            aria-controls={`ams-sidebar-${t.key}`}
-                            onClick={() => setSidebarTab(t.key)}
+                            aria-controls={`ams-sidebar-${tab.key}`}
+                            onClick={() => setSidebarTab(tab.key)}
                             className={sidebarTabClass}
                             // Underline rather than a filled pill: the tabs sit
                             // ON the panel they label, so a fill would read as a
                             // second surface stacked on the first.
                             style={{ color: on ? ac.text : ac.muted, boxShadow: on ? `inset 0 -2px 0 ${ac.accent}` : "none" }}
                           >
-                            {t.label}
+                            {t(tab.label)}
                           </button>
                         );
                       })}
                     </div>
                     <div className={css({ flex: 1 })} />
-                    <button
-                      type="button"
-                      onClick={() => setSidebarOpen(false)}
-                      aria-label="Hide the settings sidebar"
-                      className={sidebarCloseClass}
-                      style={{ color: ac.muted }}
-                    >
-                      <Icon name="x" size={13} strokeWidth={2.2} />
-                    </button>
+                    <IconButton name="x" label={t("articles.gb.hideSidebar")} size="sm" onClick={() => setSidebarOpen(false)} />
                   </div>
 
                   {/* Both panels stay MOUNTED and toggle with `display`.
                       Switching to Block and back must not scroll the Post panel
                       to the top, collapse its sections, or make WP's inspector
                       rebuild every control it had just drawn. */}
-                  <div id="ams-sidebar-post" role="tabpanel" aria-label="Post settings" style={{ display: sidebarTab === "post" ? "block" : "none" }}>
+                  <div id="ams-sidebar-post" role="tabpanel" aria-label={t("articles.gb.postSettings")} style={{ display: sidebarTab === "post" ? "block" : "none" }}>
                     {sidebar}
                   </div>
-                  <div id="ams-sidebar-block" role="tabpanel" aria-label="Block settings" style={{ display: sidebarTab === "block" ? "block" : "none" }}>
+                  <div id="ams-sidebar-block" role="tabpanel" aria-label={t("articles.gb.blockSettings")} style={{ display: sidebarTab === "block" ? "block" : "none" }}>
                     <BlockInspector />
                   </div>
                 </aside>
@@ -692,14 +682,14 @@ export default function GutenbergEditor({
  *  which is what shows how a headline and its paragraphs break at each size.
  *  Front-end media queries are not simulated — "Open" is for that. */
 type Device = "desktop" | "tablet" | "mobile";
-const DEVICES: { id: Device; label: string; icon: IconName; width: number }[] = [
+const DEVICES: { id: Device; label: MessageKey; icon: IconName; width: number }[] = [
   // 768 is the reading column the public article page actually uses; the other
   // two are the column at a tablet and a phone. Tablet was 780 first, which is
   // WIDER than desktop — the control measured as a no-op (704 vs 716) because
   // the document is capped for readability, not by the viewport.
-  { id: "desktop", label: "Desktop", icon: "monitor", width: 768 },
-  { id: "tablet", label: "Tablet", icon: "tablet", width: 620 },
-  { id: "mobile", label: "Mobile", icon: "phone", width: 390 },
+  { id: "desktop", label: "articles.gb.desktop", icon: "monitor", width: 768 },
+  { id: "tablet", label: "articles.gb.tablet", icon: "tablet", width: 620 },
+  { id: "mobile", label: "articles.gb.mobile", icon: "phone", width: 390 },
 ];
 const DEVICE_WIDTH: Record<Device, string> = {
   desktop: "768px",
@@ -707,17 +697,30 @@ const DEVICE_WIDTH: Record<Device, string> = {
   mobile: "390px",
 };
 
-/** The band: one row, fixed height, never wraps. Sticky under the 56px app top
- *  bar. Everything in it is 40px tall so WP's controls and ours share a
- *  baseline — the misalignment was a 30-vs-40 mismatch, not a spacing bug. */
-const bandClass = css({
+/* The editor's chrome, top down (2026-11-10, floating-card layout): 16px of
+ * grey, the 56px top bar (ArticleEditor), the 56px band, 12px of grey = 140px,
+ * where the panels stick; they end 16px above the window's bottom (156px), like
+ * the sidebar card. Written out as literals below: Panda extracts css() at
+ * build time and cannot evaluate a computed value (a template string silently
+ * produces no rule). */
+
+/** The band's sticky wrapper: under the top bar (16px grey + 56px), carrying
+ *  12px of grey below the card. ABOVE WordPress's popover layer (z-index
+ *  1000000). The block toolbar floats, and a block near the top of the
+ *  viewport puts it over this bar — where it used to intercept the bar's
+ *  clicks. The bar wins now, and the toolbar tucks under it, which is what a
+ *  sticky header should do. */
+const bandWrapClass = css({
   position: "sticky",
-  top: "56px",
-  // ABOVE WordPress's popover layer (z-index 1000000). The block toolbar
-  // floats again, and a block near the top of the viewport puts it over this
-  // bar — where it used to intercept the bar's clicks. The bar wins now, and
-  // the toolbar tucks under it, which is what a sticky header should do.
+  top: "72px",
   zIndex: 1000001,
+  paddingBottom: "12px",
+});
+
+/** The band: one row, fixed height, never wraps. Everything in it is 40px
+ *  tall so WP's controls and ours share a baseline — the misalignment was a
+ *  30-vs-40 mismatch, not a spacing bug. */
+const bandClass = css({
   display: "flex",
   alignItems: "center",
   flexWrap: "nowrap",
@@ -729,55 +732,25 @@ const bandClass = css({
 const dividerClass = css({ width: "1px", height: "24px", flex: "none" });
 
 /** The band's own buttons, sized to WP's `is-next-40px-default-size`. */
-const bandBtnClass = css({
-  height: "40px",
-  padding: "0 12px",
-  borderRadius: "8px",
-  fontSize: "13px",
-  cursor: "pointer",
-  display: "flex",
-  alignItems: "center",
-  gap: "7px",
-  flex: "none",
-  whiteSpace: "nowrap",
-  transition: "background .12s",
-  _hover: { background: ac.surfaceHover },
-});
-
 /** Square icon button for the band (undo/redo). Same 40px as everything else. */
-const bandIconBtnClass = css({
-  width: "40px",
-  height: "40px",
-  flex: "none",
-  borderRadius: "8px",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "transparent",
-  border: "none",
-  transition: "background .12s",
-  _hover: { background: ac.surfaceHover },
-  _disabled: { _hover: { background: "transparent" } },
-});
-
 /** The gutter the sheet floats in. It needs air on every side or it reads as a
  *  panel bolted to the chrome rather than a page lying on a desk. */
 const documentAreaClass = css({
-  padding: "32px 24px 120px",
+  padding: "20px 24px 120px",
 });
 
 /** The document column: reading width, centred in whatever space the canvas
- *  area has. This used to be 768px (the WHOLE editor, originally). It wraps
- *  the sheet AND the off-sheet excerpt so both track the device width
- *  together — an excerpt field that stayed 1024px while the page narrowed to
- *  390px would look like part of the chrome. */
+ *  area has. This is the 768px that used to be the WHOLE editor. It wraps the
+ *  sheet AND the off-sheet excerpt so both track the device width together —
+ *  an excerpt field that stayed 768px while the page narrowed to 390px would
+ *  look like part of the chrome. */
 const documentColClass = css({
-  maxWidth: "1024px",
+  maxWidth: "768px",
   margin: "0 auto",
 });
 
 /** The page. Horizontal padding is the 32px the document column used to carry,
- *  so the reading measure is unchanged (960px at desktop) — what moved is only
+ *  so the reading measure is unchanged (704px at desktop) — what moved is only
  *  what sits behind it. Deliberately NO `overflow: hidden`: WP's drag handles,
  *  the block appender and the inserter's drop indicator all paint outside the
  *  block list, and clipping them breaks the affordances. */
@@ -785,9 +758,9 @@ const sheetClass = css({
   // Square corners, on the owner's call. A rounded sheet read as a CARD in the
   // tool; a sharp one reads as a sheet of paper, which is what it is.
   padding: "32px 32px 56px",
-  // A near-empty document still fills the viewport (owner request): 112px of
-  // sticky chrome + the area's 32px top gutter + a matching 32px at the bottom.
-  minHeight: "calc(100vh - 176px)",
+  // A near-empty document still fills the viewport (owner request): 140px of
+  // sticky chrome + the area's 20px top gutter + 32px at the bottom.
+  minHeight: "calc(100vh - 192px)",
 });
 
 /** The block library, docked left. Wider than the inspector because it holds a
@@ -800,8 +773,10 @@ const inserterPanelClass = css({
   width: "360px",
   flex: "none",
   position: "sticky",
-  top: "112px", // 56px app bar + 56px band
-  height: "calc(100vh - 112px)",
+  top: "140px",
+  height: "calc(100vh - 156px)",
+  // A floating card like the sidebar; the scroller clips to the corners.
+  borderRadius: "16px",
   overflowY: "auto",
   overflowX: "hidden",
   display: "flex",
@@ -815,9 +790,9 @@ const inserterPanelClass = css({
  *  `display`, so nothing there is lost by switching, and the editors expect
  *  wp-admin's behaviour: click a block, see its settings.) */
 type SidebarTab = "post" | "block";
-const SIDEBAR_TABS: { key: SidebarTab; label: string }[] = [
-  { key: "post", label: "Post" },
-  { key: "block", label: "Block" },
+const SIDEBAR_TABS: { key: SidebarTab; label: MessageKey }[] = [
+  { key: "post", label: "articles.gb.post" },
+  { key: "block", label: "articles.gb.block" },
 ];
 
 /** The docked sidebar: the article's settings and WP's block inspector sharing
@@ -828,8 +803,10 @@ const sidebarClass = css({
   width: "320px",
   flex: "none",
   position: "sticky",
-  top: "112px", // 56px app bar + 56px band
-  height: "calc(100vh - 112px)",
+  top: "140px",
+  height: "calc(100vh - 156px)",
+  // A floating card like the sidebar; the scroller clips to the corners.
+  borderRadius: "16px",
   overflowY: "auto",
 });
 
@@ -856,20 +833,6 @@ const sidebarTabClass = css({
   border: "none",
   background: "transparent",
   transition: "color .12s, box-shadow .12s",
-});
-
-const sidebarCloseClass = css({
-  width: "28px",
-  height: "28px",
-  borderRadius: "7px",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  cursor: "pointer",
-  border: "none",
-  background: "transparent",
-  flex: "none",
-  _hover: { background: ac.surfaceHover },
 });
 
 // The canvas inherits WP's editor styles (imported above); these are OUR

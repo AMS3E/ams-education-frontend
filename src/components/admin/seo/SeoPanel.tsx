@@ -13,8 +13,10 @@ import { PageHeader, buttonClass } from "../ui";
 import YoastMetabox, { Y } from "./YoastMetabox";
 import type { EditablePost } from "@/lib/admin/post-edit";
 import { saveSeoAction } from "@/lib/admin/seo-actions";
+import { useT } from "../i18n";
 
 export default function SeoPanel({ post }: { post: EditablePost }) {
+  const t = useT();
   const [focusKw, setFocusKw] = useState(post.seo.focus);
   const [seoTitle, setSeoTitle] = useState(
     // A stored value identical to the headline is Yoast's "nothing set" echo.
@@ -39,12 +41,12 @@ export default function SeoPanel({ post }: { post: EditablePost }) {
       );
       if (res.ok) {
         setSavedState({ focus: focusKw, title: seoTitle, desc: metaDesc });
-        setMessage({ ok: true, text: post.status === "publish" ? "Saved — WordPress updated and the live page refreshed." : "Saved to WordPress." });
+        setMessage({ ok: true, text: t(post.status === "publish" ? "articles.seo.savedLive" : "articles.seo.saved") });
       } else {
-        setMessage({ ok: false, text: res.error ?? "Couldn't save." });
+        setMessage({ ok: false, text: res.error ?? t("articles.seo.saveFailed") });
       }
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error && e.message ? `Request failed: ${e.message}` : "Request failed — please try again." });
+      setMessage({ ok: false, text: e instanceof Error && e.message ? t("articles.seo.requestFailedMsg", { message: e.message }) : t("articles.seo.requestFailed") });
     } finally {
       setBusy(false);
     }
@@ -53,12 +55,12 @@ export default function SeoPanel({ post }: { post: EditablePost }) {
   return (
     <div className={css({ maxWidth: "1440px" })}>
       <PageHeader
-        trail={[{ label: "Site" }, { label: "SEO", href: "/admin/seo" }, { label: post.title }]}
-        title="Search appearance"
+        trail={[{ label: t("articles.seo.site") }, { label: t("articles.page.seo"), href: "/admin/seo" }, { label: post.title }]}
+        title={t("articles.seo.appearance")}
         sub={post.title}
         actions={
           <Link href={`/admin/articles/${post.id}`} className={buttonClass("secondary", "md")}>
-            Open in article editor
+            {t("articles.seo.openInEditor")}
           </Link>
         }
       />
@@ -97,10 +99,10 @@ export default function SeoPanel({ post }: { post: EditablePost }) {
                 })}
                 style={{ background: Y.purple, color: "#fff" }}
               >
-                {busy ? "Saving…" : "Save changes"}
+                {busy ? t("status.saving") : t("action.saveChanges")}
               </button>
               <span role="status" className={css({ fontSize: "12.5px" })} style={{ color: message ? (message.ok ? "#1a7a2e" : Y.bad) : Y.sub }}>
-                {message ? message.text : dirty ? "Unsaved changes" : ""}
+                {message ? message.text : dirty ? t("articles.save.unsaved") : ""}
               </span>
             </div>
           }

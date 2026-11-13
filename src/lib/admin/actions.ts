@@ -9,6 +9,7 @@ import { revalidateTag } from "next/cache";
 import { updatePost, createPlaceholder, readPostStatus, type PostWrite } from "./post-edit";
 import { AdminAuthError, AdminApiError } from "./client";
 import { safeTag } from "@/lib/api/client";
+import { getT } from "@/lib/i18n/server";
 
 /** The editable field set. Sent whole; the layer forwards it to WordPress. */
 export interface EditorPayload {
@@ -141,7 +142,8 @@ export async function savePostAction(id: number, payload: EditorPayload): Promis
     return { ok: true, status: saved.status, slug: saved.slug, link: saved.link, categories: saved.categories, date: saved.date, wasPublic };
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");
-    return { ok: false, error: e instanceof AdminApiError ? "WordPress rejected the save. Check your permissions and try again." : "Couldn't save. Please try again." };
+    const t = await getT();
+    return { ok: false, error: e instanceof AdminApiError ? t("articles.action.rejected") : t("articles.action.saveFailed") };
   }
 }
 
@@ -171,8 +173,9 @@ export async function autosaveArticleAction(id: number, payload: EditorPayload):
     const saved = await updatePost(id, write);
     return { ok: true, status: saved.status, slug: saved.slug, link: saved.link, categories: saved.categories };
   } catch (e) {
-    if (e instanceof AdminAuthError) return { ok: false, expired: true, error: "Your session has expired." };
-    return { ok: false, error: e instanceof AdminApiError ? "WordPress rejected the autosave." : "Autosave failed." };
+    const t = await getT();
+    if (e instanceof AdminAuthError) return { ok: false, expired: true, error: t("articles.action.expired") };
+    return { ok: false, error: e instanceof AdminApiError ? t("articles.action.autosaveRejected") : t("articles.action.autosaveFailed") };
   }
 }
 

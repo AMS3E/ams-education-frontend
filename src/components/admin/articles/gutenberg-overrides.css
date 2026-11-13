@@ -9,7 +9,88 @@
  *
  * This file is imported AFTER the WordPress stylesheets in GutenbergEditor.tsx,
  * so it is unlayered too and wins on order at equal specificity.
- * Keep it small, and keep every rule scoped to .ams-editor-band. */
+ * Keep it small, and keep every rule scoped (.ams-editor-band, .ams-gb). */
+
+/* WordPress's OWN accent, set to the admin's accent, teal (2026-11-10). Every WP
+ * control that highlights — the selected-block ring, the inserter's tab
+ * underline and hover, focus rings, toggles — reads these, so one block here
+ * takes the editor off WP blue. Custom properties inherit, so defining them
+ * on our root beats WP's `:root` values for everything inside it (popovers
+ * included: they portal into a slot inside .ams-gb). The --rgb triplets are
+ * the same colours, for WP's rgba() tints. Light = accent / accentHover /
+ * one step deeper; dark = the dark accent and two steps back. */
+.ams-gb {
+  --wp-admin-theme-color: #0f766e;
+  --wp-admin-theme-color--rgb: 15, 118, 110;
+  --wp-admin-theme-color-darker-10: #0b5f58;
+  --wp-admin-theme-color-darker-10--rgb: 11, 95, 88;
+  --wp-admin-theme-color-darker-20: #084a44;
+  --wp-admin-theme-color-darker-20--rgb: 8, 74, 68;
+}
+[data-theme="dark"] .ams-gb {
+  --wp-admin-theme-color: #0e7c74;
+  --wp-admin-theme-color--rgb: 14, 124, 116;
+  --wp-admin-theme-color-darker-10: #0f766e;
+  --wp-admin-theme-color-darker-10--rgb: 15, 118, 110;
+  --wp-admin-theme-color-darker-20: #0b5f58;
+  --wp-admin-theme-color-darker-20--rgb: 11, 95, 88;
+}
+
+/* Quiet scrollbars: admin-wide since 2026-11-10, see
+ * src/app/admin/quiet-scrollbars.css (they started here, editor-only). */
+
+/* THE BLOCK PANEL (the + button's Blocks / Patterns / Media library), in the
+ * admin's look (2026-11-10). Restyling only: same tabs, same blocks, same
+ * order. The panel itself is a rounded card (GutenbergEditor); these rules
+ * reach inside WordPress's markup. Specificity is deliberate — WP's tile
+ * hover rule alone is (0,4,1) — so each rule carries .ams-gb .ams-gb-inserter
+ * plus WP's own chain. */
+.ams-gb .ams-gb-inserter .block-editor-tabbed-sidebar,
+.ams-gb .ams-gb-inserter .block-editor-tabbed-sidebar__close-button,
+.ams-gb .ams-gb-inserter .block-editor-inserter__search {
+  background-color: var(--colors-admin-surface);
+}
+.ams-gb .ams-gb-inserter .block-editor-tabbed-sidebar__tablist-and-close-button {
+  border-bottom-color: var(--colors-admin-row-line);
+}
+.ams-gb .ams-gb-inserter .block-editor-inserter__search.is-scrolled {
+  border-bottom-color: var(--colors-admin-row-line);
+}
+/* The search field: the admin's pill field (grey fill, no box) instead of
+ * WP's square outlined input. WP's input is an emotion-styled InputControl;
+ * the backdrop element draws its border and its focus ring. */
+.ams-gb .ams-gb-inserter .block-editor-inserter__search .components-input-control__container {
+  border-radius: 999px;
+  background-color: var(--colors-admin-fill);
+}
+.ams-gb .ams-gb-inserter .block-editor-inserter__search .components-input-control__backdrop {
+  border-radius: 999px;
+  border-color: transparent;
+}
+.ams-gb .ams-gb-inserter .block-editor-inserter__search input.components-input-control__input {
+  background: transparent;
+  color: var(--colors-admin-text);
+}
+/* Block tiles: a soft rounded hover in the accent's tint (WP draws a 2px-
+ * radius 4% wash). The label and icon already turn the accent on hover. */
+.ams-gb .ams-gb-inserter .components-button.block-editor-block-types-list__item {
+  border-radius: 12px;
+  color: var(--colors-admin-text);
+}
+.ams-gb .ams-gb-inserter .block-editor-block-types-list__item-icon {
+  color: var(--colors-admin-text);
+}
+.ams-gb .ams-gb-inserter .components-button.block-editor-block-types-list__item:not(:disabled, [aria-disabled=true]):hover::after {
+  border-radius: 12px;
+  opacity: 0.07;
+}
+.ams-gb .ams-gb-inserter .components-button.block-editor-block-types-list__item:focus-visible {
+  border-radius: 12px;
+}
+.ams-gb .ams-gb-inserter .block-editor-inserter__panel-title,
+.ams-gb .ams-gb-inserter .block-editor-inserter__panel-title button {
+  color: var(--colors-admin-muted);
+}
 
 /* WP gives the block toolbar `overflow-x: auto` for narrow editor headers. In
  * our band there is room, and that second scroller rendered a permanent
@@ -76,33 +157,56 @@
  * (--wp-admin-theme-color resolves fine here, #007cba — that was never the
  * problem, despite a plausible first guess that it was.) */
 
-/* core/quote ships with NO visual decoration of its own — no left border, no
- * mark — because that comes from whatever theme's editor styles are loaded,
- * and we only load @wordpress/block-library's generic CSS (see the imports in
- * GutenbergEditor.tsx), not the site's own theme. Real wp-admin previews this
- * block through Vodi's editor styles, which draw a floated quote-mark icon
- * before the text — without it, the block looks unstyled here even though a
- * saved post shows the mark on the live site. Replicated from the theme's own
- * rules (`.entry-content blockquote`, `blockquote:before`, `blockquote
- * cite:before` in https://infotainment.ams.com.kh/wp-content/themes/vodi/style.css),
- * the icon itself copied to public/assets/post-quote-icon.svg. */
+/* Anything that scrolls a block into view — Tab focus, the editor's own
+ * scroll-into-view, an automated click — parks it at the very top of the
+ * viewport, which is UNDER the sticky chrome (16px grey + 56px top bar + 56px
+ * band + 12px grey = 140px) and under the floating block toolbar that sits
+ * ~48px above the block. Without this, a keyboard user Tabbing through blocks
+ * loses the one they just reached. 188px = 140 chrome + toolbar. */
+.editor-styles-wrapper .block-editor-block-list__block {
+  scroll-margin-top: 188px;
+}
+
+/* ---------------------------------------------------------------------------
+ * The four rules below share one cause. Panda's preflight (`preflight: true`
+ * in panda.config.ts → `@layer reset`) resets the whole app — `ol,ul,menu
+ * {list-style:none}`, `a{color:inherit;text-decoration:inherit}`, a universal
+ * `*{margin:0;padding:0}` — and the canvas inherits every bit of it, while
+ * the styles that would normally put those things back (the live theme's
+ * editor stylesheet, injected per block by the full post editor) never load
+ * here: this is a bare BlockEditorProvider + BlockList, not @wordpress/editor.
+ * Real wp-admin carries no such reset, so its canvas shows these by default.
+ * Each rule is unlayered (this file), so it beats the layered reset — the
+ * same mechanism as everything above. Ported from the education dashboard
+ * (2026-09-09) and checked against this repo's own block-library build.
+ * ------------------------------------------------------------------------ */
+
+/* core/quote ships with NO decoration of its own — that comes from the theme.
+ * The live site (Vodi) draws a shaded box with a floated quote-mark icon
+ * before the text, so a saved quote looks like that on the page the admin's
+ * View / Preview links open, while the canvas showed a bare blockquote.
+ * Replicated from the theme's own `.entry-content blockquote` rules
+ * (infotainment.ams.com.kh/wp-content/themes/vodi/style.css — the percentages
+ * are Vodi's, written for its 990px column; on this 704px sheet they land at
+ * ~43px padding, a ~68px icon and an ~89px text indent), the icon copied from
+ * the theme to public/assets. Two deliberate departures: Vodi's Montserrat is
+ * not loaded in this app, so the sheet's own stack (and its Khmer fallback)
+ * stays; and the box is hard-coded to the theme's light values rather than a
+ * palette token because it previews a page that has no dark mode. */
 .editor-styles-wrapper .wp-block-quote {
   background-color: #f5f5f5;
-  font-family: "Montserrat", "Open Sans", sans-serif;
   font-style: italic;
-  padding: 24px;
+  padding: 6.06% 6.06% 6.06% 3.03%;
   border-left: none;
 }
 .editor-styles-wrapper .wp-block-quote::before {
   content: "";
   display: block;
   float: left;
-  width: 64px;
-  height: 59px;
-  margin: 0 20px 10px 0;
-  background-image: url("/assets/post-quote-icon.svg");
-  background-size: contain;
-  background-repeat: no-repeat;
+  width: 9.7%;
+  aspect-ratio: 96 / 89;
+  margin: 0 3.03% 10px 0;
+  background: url("/assets/post-quote-icon.svg") no-repeat 0 0 / contain;
 }
 .editor-styles-wrapper .wp-block-quote::after {
   content: "";
@@ -110,30 +214,30 @@
   clear: both;
 }
 .editor-styles-wrapper .wp-block-quote p {
-  font-size: 18px;
-  line-height: 1.5;
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.025em;
   color: #19272e;
+  margin-left: 12.65%;
+}
+.editor-styles-wrapper .wp-block-quote p:last-of-type {
+  margin-bottom: 0;
 }
 .editor-styles-wrapper .wp-block-quote cite {
   display: block;
-  clear: both;
-  font-style: normal;
   font-weight: 700;
   font-size: 13px;
+  line-height: 18px;
+  letter-spacing: -0.01em;
 }
 .editor-styles-wrapper .wp-block-quote cite::before {
   content: "-";
   padding-right: 4px;
 }
 
-/* Panda's preflight (src/styled-system/styles.css, @layer reset) strips list
- * styling app-wide — `ol,ul,menu{list-style:none}` plus a universal
- * `*{margin:0;padding:0}` — which erases core/list's bullets/numbers AND its
- * indentation in this canvas too. Real wp-admin carries no such reset, so its
- * List block shows plain browser markers by default; restored here (unlayered,
- * so it wins over the layered reset — same mechanism as the quote rules above)
- * to match. Mirrors the padding/margin the public renderer already uses for
- * the same tags (src/components/article/ArticleBody.tsx). */
+/* core/list: the reset took the markers AND the indent, so a List block read
+ * as plain paragraphs. Restored with the indent the public renderer gives the
+ * same tags (src/components/article/ArticleBody.tsx: 24px). */
 .editor-styles-wrapper ul.wp-block-list {
   list-style: disc;
   padding-left: 24px;
@@ -148,65 +252,50 @@
   margin: 0 0 4px;
 }
 
-/* Panda's preflight (src/styled-system/styles.css, @layer reset) sets
- * `a { color: inherit; text-decoration: inherit }` app-wide, which erases the
- * browser's default link color/underline in RichText content too — a link
- * typed or pasted into a paragraph rendered identically to plain text, with
- * nothing to show it was a link (same root cause as the quote/list overrides
- * above: the site's own theme editor-styles aren't loaded here, so anything
- * that would normally come from them silently falls back to the reset).
- * Restored to match the public article body's own link style
- * (src/components/article/ArticleBody.tsx: `& a` → brand.blue, underlined),
- * so a link looks the same in the editor as it will once published. */
+/* Links: with `color: inherit; text-decoration: inherit` a link typed or
+ * pasted into a paragraph rendered exactly like the words around it. Restored
+ * to the public article body's own link style (ArticleBody.tsx: `& a` →
+ * brand.blue, underlined), so the canvas shows what will publish. */
 .editor-styles-wrapper a {
   color: var(--colors-brand-blue);
   text-decoration: underline;
 }
 
-/* Gallery block, "Columns" set to 2: every image rendered full-width, one per
- * row, instead of two-up. block-library's own style.css defines explicit
- * width rules for .columns-1 and .columns-3 through .columns-8 on the modern
- * (has-nested-images) gallery markup — .columns-2 is simply absent from the
- * shipped stylesheet (checked node_modules/@wordpress/block-library/build-style/style.css).
- * There is an unqualified fallback rule that computes the same 50% width, but
- * it carries lower specificity than WP's own .columns-N rules, so it loses to
- * whatever else is in play. Same formula WP uses for .columns-3 etc., just
- * with an explicit .columns-2 in the selector so it actually wins. */
+/* core/gallery, two gaps in block-library's shipped CSS (checked in this
+ * repo's node_modules/@wordpress/block-library/build-style/style.css):
+ *
+ * 1. "Columns" set to 2 has NO width rule. Explicit rules exist for
+ *    .columns-1 and .columns-3 through .columns-8 on the modern
+ *    (has-nested-images) markup; .columns-2 is simply absent, and the
+ *    unqualified fallback that would compute the same 50% loses on
+ *    specificity. Same formula as WP's own .columns-N rules, with .columns-2
+ *    in the selector so it wins.
+ * 2. .wp-block-gallery carries no static `display: flex` at ANY column count.
+ *    WordPress generates that per block at render time — block-supports/
+ *    layout.php on the live site, BlockWithLayoutStyles inside the full
+ *    iframed post editor — and neither runs here, so `is-layout-flex` lands
+ *    in the DOM with nothing behind it and every image renders full-width,
+ *    one per row. One static rule stands in for the missing per-block one.
+ * The public renderer already patches both (ArticleBody.tsx's gallery
+ * rules); this is the canvas catching up.
+ *
+ * 2026-11-11 (owner: the canvas showed a gallery ragged while the live site
+ * showed it level): the stand-in rule used to say `align-items: flex-start`,
+ * which beat block-library's own `figure.wp-block-gallery.has-nested-images
+ * { align-items: normal }` on specificity, so every photo kept its own height
+ * and `is-cropped` had nothing to crop to. Now the photos of a row stretch to
+ * one height and crop, as WordPress renders them. And the gap is the live
+ * site's: WordPress sets --wp--style--unstable-gallery-gap per block to the
+ * theme's block gap, 0.5em (measured on the live page); the canvas had fallen
+ * back to 16px. Setting the variable (not just `gap`) keeps block-library's
+ * columns-N width sums in step with the real gap. */
 .editor-styles-wrapper .wp-block-gallery.has-nested-images.columns-2 figure.wp-block-image:not(#individual-image) {
   width: calc(50% - var(--wp--style--unstable-gallery-gap, 16px) * 0.5);
 }
-
-/* Gallery block, ANY column count: every image rendered full-width, one per
- * row — the .columns-N width rules above (WP's own, or the .columns-2 patch)
- * compute the right per-image width, but nothing ever WRAPS them into a row,
- * because .wp-block-gallery carries NO static `display:flex` anywhere in
- * block-library's CSS (verified: no bare `.wp-block-gallery {}` rule exists,
- * unlike .wp-block-columns which hardcodes flex+wrap unconditionally). Real
- * WordPress gets the flex container from a PER-BLOCK style WP generates at
- * render time for "layout: flex" block support — PHP's block-supports/layout.php
- * on the live site, and @wordpress/block-editor's own BlockWithLayoutStyles
- * (hooks/layout.js) in real wp-admin, which needs the full iframed post editor
- * this app deliberately doesn't use (see GutenbergEditor.tsx's header comment
- * on why: this is a bare BlockEditorProvider + BlockList, not @wordpress/editor).
- * That per-block <style> injection never fires here, so the `is-layout-flex`
- * class lands in the DOM with nothing backing it — confirmed by rendering the
- * real stored markup for a gallery post against exactly this app's CSS bundle
- * in isolation: `display: block` on the gallery, correct widths on every
- * image, zero wrapping. One generic static rule replaces the missing
- * per-block one. */
 .editor-styles-wrapper .wp-block-gallery.is-layout-flex {
+  --wp--style--unstable-gallery-gap: 0.5em;
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--wp--style--unstable-gallery-gap, 16px);
-}
-
-/* Anything that scrolls a block into view — Tab focus, the editor's own
- * scroll-into-view, an automated click — parks it at the very top of the
- * viewport, which is now UNDER the sticky band (56px app bar + 56px band) and
- * under the floating block toolbar that sits ~48px above the block. Without
- * this, a keyboard user Tabbing through blocks loses the one they just reached.
- * 160px = 112 chrome + toolbar + a little air. */
-.editor-styles-wrapper .block-editor-block-list__block {
-  scroll-margin-top: 160px;
+  align-items: normal;
+  gap: var(--wp--style--unstable-gallery-gap);
 }

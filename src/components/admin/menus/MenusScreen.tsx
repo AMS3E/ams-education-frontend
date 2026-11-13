@@ -54,11 +54,10 @@ export default function MenusScreen() {
 
   return (
     <MenuManager
-      // Remount on each new payload so MenuManager re-seeds its local ordering
-      // from the server's. `fetchedAt` changes on every refetch, including one
-      // that returns identical items — which is exactly when the local copy
-      // should be dropped, because a write just landed.
-      key={query.data?.fetchedAt ?? "loading"}
+      // NOT remounted per payload any more (it was, to re-seed the local
+      // order): that also closed an open edit drawer whenever a refetch
+      // landed. MenuManager now drops its local layers itself when
+      // `fetchedAt` changes.
       menu={query.data?.menu ?? null}
       items={query.data?.items ?? NO_ITEMS}
       loading={query.isPending}

@@ -2,16 +2,19 @@ import type { CSSProperties } from "react";
 
 // A tiny line-icon set for the admin tool. Each entry is a single SVG path `d`
 // string (multiple sub-paths are joined with a space, which one <path> renders
-// fine). No hooks or client APIs, so this stays usable from both Server and
+// fine). The nav icons (dashboard … shield) are the 2026-11-05 restyle's
+// rounded set — Lucide shapes, rects and circles written out as paths so one
+// <path> still draws them. Every sub-path starts with an ABSOLUTE `M`: a
+// relative `m` after a `z` resolves from the previous sub-path's start. No hooks or client APIs, so this stays usable from both Server and
 // Client Components. Stroke-based, 24×24 grid, to match the mock.
 export const ICONS = {
-  dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-  articles: "M6 2h9l5 5v15H6z M15 2v5h5",
-  media: "M3 5h18v14H3z M3 15l5-5 4 4 3-3 6 5",
-  programs: "M3 6h18v12H3z M10 9l5 3-5 3z",
-  users: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7",
+  dashboard: "M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z M15.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z M15.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z M4.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z",
+  articles: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z M14 2v4a2 2 0 0 0 2 2h4 M16 13H8 M16 17H8",
+  media: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21",
+  programs: "M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1 -3 3h-14a3 3 0 0 1 -3 -3v-10a3 3 0 0 1 3 -3z M10 9l5 3-5 3z",
+  users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75",
   settings: "M4 6h16 M4 12h16 M4 18h16 M9 4v4 M15 10v4 M8 16v4",
-  list: "M8 6h13 M8 12h13 M8 18h13 M4 6h.01 M4 12h.01 M4 18h.01",
+  list: "M9 6h12 M9 12h12 M9 18h12 M4 6h.01 M4 12h.01 M4 18h.01",
   search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3",
   chevronDown: "M6 9l6 6 6-6",
   chevronRight: "M9 6l6 6-6 6",
@@ -63,6 +66,34 @@ export const ICONS = {
   tag: "M20.6 13.4 12 22l-9-9V3h10l7.6 7.6a2 2 0 0 1 0 2.8z M7.5 7.5h.01",
   folder: "M3 6h6l2 2h10v12H3z",
   eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+
+  shield: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z M9 12l2 2 4-4",
+
+  user: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z",
+  camera: "M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z M8.5 13a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z",
+  at: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9",
+  // Lucide eye-off / lock (sign-in form, 2026-11-11).
+  eyeOff: "M10.73 5.08A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68 M6.61 6.61A13.5 13.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.39-1.61 M9.88 9.88a3 3 0 1 0 4.24 4.24 M2 2l20 20",
+  lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
+
+  trendingUp: "M22 7l-8.5 8.5-5-5L2 17 M16 7h6v6",
+
+  barChart: "M3 3v16a2 2 0 0 0 2 2h16 M18 17V9 M13 17V5 M8 17v-3",
+
+  // The island's own controls (2026-11-05), the AMS Facebook Tool's shapes.
+  /** Pin the menu to the side. */
+  pinSide: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M9 3v18",
+  /** Unpin: let the menu float. */
+  floatOut: "M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4 M14 13h6a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z",
+  /** Narrow the sidebar to its icons / widen it again. */
+  narrow: "M11 17l-5-5 5-5 M18 17l-5-5 5-5",
+  widen: "M6 17l5-5-5-5 M13 17l5-5-5-5",
+  /** Open in full screen (the media viewer). */
+  maximize: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7",
+  // Warning triangle (Lucide triangle-alert): the editor's blocking-warning toast.
+  // The (!) hint beside a field label (ui.tsx InfoTip).
+  hint: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5v5.5 M12 16.5h.01",
+  alert: "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z M12 9v4 M12 17h.01",
 } as const;
 
 export type IconName = keyof typeof ICONS;

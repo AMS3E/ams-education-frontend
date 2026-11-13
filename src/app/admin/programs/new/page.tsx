@@ -1,7 +1,8 @@
-import NewProgramView from "@/components/admin/programs/NewProgramView";
+import { permanentRedirect } from "next/navigation";
 
-// Create flow — Details + slug, no tabs. Creates the movie only; the episode
-// collection (tv_show) is created on demand from the editor's Episodes tab.
-export default function AdminNewProgramPage() {
-  return <NewProgramView />;
+// Retired (2026-11-12): "New program" is a dialog over the Programs list
+// (NewProgramDialog). This address forwards there so old bookmarks and links
+// keep working.
+export default function AdminNewProgramMoved() {
+  permanentRedirect("/admin/programs");
 }

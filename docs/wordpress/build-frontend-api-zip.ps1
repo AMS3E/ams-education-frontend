@@ -1,12 +1,18 @@
 # Builds docs/wordpress/ams-frontend-api.zip for wp-admin -> Plugins -> Upload.
 #
-# LAYOUT MATTERS. The zip that installed cleanly on 2026-07-31 held the single
-# file `ams-frontend-api.php` at its ROOT, with no folder — WordPress then names
-# the extracted folder after the ZIP, giving `plugins/ams-frontend-api/`. This
-# script reproduces that byte-for-byte, because "Replace current with uploaded"
-# only replaces when the resulting folder name matches the installed one. A zip
-# named anything else installs a SECOND copy alongside the live plugin, which is
-# exactly how the phantom `ams-frontend-api-1.7.5/` folder came to exist.
+# LAYOUT MATTERS. "Replace current with uploaded" only replaces when the
+# extracted folder name matches the installed one (`plugins/ams-frontend-api/`).
+#
+# Until 2026-11-11 this zip held `ams-frontend-api.php` at its ROOT, so
+# WordPress named the folder after the UPLOADED FILE. That broke on 2026-11-11:
+# WordPress saves the upload under a unique name first, and with an old
+# `ams-frontend-api.zip` still on the server the upload became
+# `ams-frontend-api-1.zip` -> folder `ams-frontend-api-1/` -> a second copy
+# beside the live plugin (the phantom `ams-frontend-api-1.7.5/` of an earlier
+# year came about the same way). So the file now sits INSIDE an
+# `ams-frontend-api/` folder in the zip, the standard plugin layout: the folder
+# name comes from the zip's contents, whatever the uploaded file is called.
+# (ams-fast-api's zip always worked like this, which is why it replaced fine.)
 #
 # Compress-Archive is NOT usable: on Windows it writes backslash entry names,
 # which WordPress's installer rejects.
@@ -35,7 +41,7 @@ if (Test-Path $zipPath) { Remove-Item $zipPath }
 
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
 try {
-    $entry  = $zip.CreateEntry('ams-frontend-api.php', [System.IO.Compression.CompressionLevel]::Optimal)
+    $entry  = $zip.CreateEntry('ams-frontend-api/ams-frontend-api.php', [System.IO.Compression.CompressionLevel]::Optimal)
     $stream = $entry.Open()
     $bytes  = [System.IO.File]::ReadAllBytes($src)
     $stream.Write($bytes, 0, $bytes.Length)

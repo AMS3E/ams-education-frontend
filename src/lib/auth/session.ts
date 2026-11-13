@@ -10,7 +10,7 @@
 //
 // This module reads next/headers and calls the network, so it must only be
 // imported from Server Components, Server Actions, or Route Handlers — never a
-// Client Component (see AdminSidebar, which takes the session as props instead).
+// Client Component (see shell/AdminShell + Island, which take the session as props instead).
 
 import { cache } from "react";
 import { cookies } from "next/headers";

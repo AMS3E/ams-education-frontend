@@ -37,14 +37,16 @@ export async function searchTags(query: string): Promise<TagOption[]> {
 }
 
 /** Media grid for the picker dialog — images only, paginated, searchable. */
-export async function browseMedia(params: { page?: number; search?: string; mediaType?: string }): Promise<MediaListResult | null> {
+export async function browseMedia(params: { page?: number; perPage?: number; search?: string; mediaType?: string }): Promise<MediaListResult | null> {
   try {
     // readMedia, NOT listMedia: the picker was the one media surface still on
     // the ~4s WP REST path while the Media screen already read the fast one.
     // Same shape, same fallback, ~20x.
     return await readMedia({
       page: params.page,
-      perPage: 24,
+      // Whole rows of the picker's grid (MediaPicker asks, 2026-11-11);
+      // 24 when not asked, clamped like the Media screen's 12..100.
+      perPage: Math.min(100, Math.max(12, params.perPage ?? 24)),
       search: params.search,
       mediaType: params.mediaType ?? "image",
     });

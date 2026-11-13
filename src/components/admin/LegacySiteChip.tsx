@@ -23,6 +23,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Badge } from "./ui";
+import { useT } from "./i18n";
 import { purgeLegacyCacheAction } from "@/lib/admin/cache-actions";
 
 const SITE = "education.ams.com.kh";
@@ -111,14 +112,15 @@ function finish(next: RefreshState) {
  *  screen) to show whatever run is active. */
 export default function LegacySiteChip({ postId }: { postId?: number }) {
   const s = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const t = useT();
   if (s.phase === "idle") return null;
   if (postId !== undefined && s.postId !== postId) return null;
 
   if (s.phase === "purging") {
     return (
-      <span title={`Clearing this post's cached pages on ${SITE}`}>
+      <span title={t("core.legacy.clearingTip", { site: SITE })}>
         <Badge tone="data" icon="refresh">
-          {SITE} · clearing cache…
+          {t("core.legacy.clearing", { site: SITE })}
         </Badge>
       </span>
     );
@@ -128,19 +130,21 @@ export default function LegacySiteChip({ postId }: { postId?: number }) {
       <span
         title={
           s.total === 0
-            ? `Nothing was cached on ${SITE} — it will serve the update fresh`
-            : `${s.total} stale page${s.total === 1 ? "" : "s"} cleared — ${SITE} serves the update on the next visit (first load per page is uncached, so slower)`
+            ? t("core.legacy.nothingCachedTip", { site: SITE })
+            : t(s.total === 1 ? "core.legacy.clearedTipOne" : "core.legacy.clearedTip", { count: s.total, site: SITE })
         }
       >
         <Badge tone="good" icon="check">
-          {s.total === 0 ? `${SITE} · up to date` : `${SITE} · ${s.total} page${s.total === 1 ? "" : "s"} refreshed`}
+          {s.total === 0
+            ? t("core.legacy.upToDate", { site: SITE })
+            : t(s.total === 1 ? "core.legacy.refreshedOne" : "core.legacy.refreshed", { count: s.total, site: SITE })}
         </Badge>
       </span>
     );
   }
   return (
-    <span title={`Couldn't refresh ${SITE}'s cache — it still updates on its own when the cache expires`}>
-      <Badge tone="warn">{SITE} · couldn&rsquo;t refresh</Badge>
+    <span title={t("core.legacy.failedTip", { site: SITE })}>
+      <Badge tone="warn">{t("core.legacy.failed", { site: SITE })}</Badge>
     </span>
   );
 }

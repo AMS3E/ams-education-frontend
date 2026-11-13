@@ -19,12 +19,15 @@
 // WordPress.
 // Status, poster/backdrop and the `_seasons` repeater are out of scope: status
 // stays whatever it is, artwork waits on the media picker, seasons stay in
-// WordPress.
+// WordPress. Seasons are READ (readShowSeasons, afa 1.26.0) for the season
+// tabs and the episode dialog's picker; the plugin files the episode.
 
+import { unstable_rethrow } from "next/navigation";
 import { cache } from "react";
-import { adminFetch, AdminApiError } from "./client";
+import { adminFetch, AdminApiError, AdminAuthError } from "./client";
 import { fastFetch, FastPathError, withRestFallback } from "./fast";
 import { decodeEntities } from "@/lib/api/mappers";
+import { parseEpisodeLabel, type SeasonPick, type ShowSeason } from "./episode-label";
 
 export type ProgramType = "movie" | "tv_show";
 
@@ -433,6 +436,8 @@ export interface EpisodeCreateWrite {
   description: string;
   /** Thumbnail attachment id; 0 = none. */
   thumbId: number;
+  /** The season picked in the dialog (afa 1.26.0); null = by the label. */
+  seasonPick: SeasonPick;
 }
 
 /**
@@ -459,6 +464,7 @@ export async function createEpisode(w: EpisodeCreateWrite): Promise<{ id: number
         _episode_release_date: w.releaseTs,
         _episode_run_time: w.runTime,
       },
+      ...(w.seasonPick ? { ams_season: w.seasonPick } : {}),
     },
     timeoutMs: CREATE_TIMEOUT,
   });
@@ -501,14 +507,39 @@ export async function isTrashed(type: ProgramType | "episode", id: number): Prom
 
 /* --- single episode read/write (the Edit-episode dialog) --- */
 
-/** "S2:E14" / "S01I100" / bare "88" — season then episode, best-effort.
- *  The label is the site's single source of episode ordering; the stored
- *  season_id index is unreliable. */
-export function parseEpisodeLabel(label: string): { season: number; episode: number } {
-  const m = /s\s*0*(\d+)\D+0*(\d+)/i.exec(label);
-  if (m) return { season: Number(m[1]), episode: Number(m[2]) };
-  const bare = /^\s*0*(\d+)\s*$/.exec(label);
-  return { season: 0, episode: bare ? Number(bare[1]) : 0 };
+/** The label parser lives with the other pure label helpers (the episode
+ *  dialog needs it client-side); re-exported for the existing imports. */
+export { parseEpisodeLabel };
+
+/**
+ * Notion's leftovers, removed (owner's pick, 2026-11-10). Text written in
+ * Notion and pasted into wp-admin brought Notion's own markup along: a
+ * `<span class="notion-enable-hover" data-token-index="0">` wrapper and a
+ * `<!-- notionvc: <uuid> -->` marker. Measured on infotainment that day: 111
+ * of 1,501 episode descriptions carry the span, 48 the marker. Neither ever
+ * shows to visitors (the old theme renders them invisibly, our public site
+ * strips all tags), but the dashboard's text box showed them raw.
+ *
+ * The span is UNWRAPPED, keeping its text; only spans carrying a `notion-`
+ * class go, so any other span (and its closing tag) is left exactly as it
+ * was. Saving the episode writes the cleaned text back, so descriptions clean
+ * themselves one edit at a time. Bold (`<strong>`) is deliberately untouched.
+ */
+export function stripNotionPaste(raw: string): string {
+  if (!raw.includes("notion")) return raw;
+  const noMarker = raw.replace(/[ \t]*<!--\s*notionvc:[^>]*?-->/gi, "");
+  // Walk the span tags with a stack so each closing tag goes with its own
+  // opening tag: drop the pair only when the opener was a Notion span.
+  const stack: boolean[] = [];
+  return noMarker
+    .replace(/<span\b[^>]*>|<\/span\s*>/gi, (tag) => {
+      if (tag[1] === "/") return stack.pop() ? "" : tag;
+      const notion = /\bclass\s*=\s*["'][^"']*\bnotion-/i.test(tag);
+      stack.push(notion);
+      return notion ? "" : tag;
+    })
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
 }
 
 /** The excerpt as an editor should see it. wp-admin's block editor stores the
@@ -519,7 +550,7 @@ export function parseEpisodeLabel(label: string): { season: number; episode: num
  *  `rendered`, Vodi's short description — runs wpautop, which re-wraps
  *  blank-line-separated text in <p>. */
 export function excerptToText(raw: string): string {
-  return raw
+  return stripNotionPaste(raw)
     .replace(/\r\n?/g, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>\s*<p\b[^>]*>/gi, "\n\n")
@@ -670,6 +701,8 @@ export interface EpisodeWrite {
   releaseTs: number;
   runTime: string;
   thumbId: number;
+  /** See EpisodeCreateWrite.seasonPick. */
+  seasonPick: SeasonPick;
 }
 
 export async function updateEpisode(id: number, w: EpisodeWrite): Promise<{ id: number }> {
@@ -686,6 +719,7 @@ export async function updateEpisode(id: number, w: EpisodeWrite): Promise<{ id: 
         _episode_release_date: w.releaseTs,
         _episode_run_time: w.runTime,
       },
+      ...(w.seasonPick ? { ams_season: w.seasonPick } : {}),
     },
     timeoutMs: CREATE_TIMEOUT, // saving a PUBLISHED post runs the slow hooks
   });
@@ -718,6 +752,10 @@ export interface AdminEpisode {
   /** Parsed from the label; 0 when unparseable. */
   season: number;
   episode: number;
+  /** The WordPress season it sits in (an index into the show's seasons), -1
+   *  for none. Absent when the season list couldn't be read (plugin older
+   *  than afa 1.26.0): the list then groups by the label's season. */
+  seasonIndex?: number;
   runTime: string;
   /** "13.04.2022" in Phnom Penh time, or "". */
   releaseDate: string;
@@ -814,6 +852,43 @@ export async function listShowEpisodesFast(showId: number, token?: string): Prom
     };
   });
   return sortEpisodes(rows);
+}
+
+/** A show's seasons and which season each published episode sits in. */
+export interface ShowSeasons {
+  seasons: ShowSeason[];
+  /** episode id -> season index (-1 = none). */
+  byEpisode: Map<number, number>;
+}
+
+/**
+ * The show's seasons as wp-admin's "Seasons & Episodes" box holds them (afa
+ * 1.26.0, web/tv-show-seasons). Daily Feed's 12 seasons are months while its
+ * labels only say S1/S2, so the labels can't stand in for them. null when the
+ * route isn't there yet (an older plugin) or the read fails: the list then
+ * falls back to the label's season, as before, rather than breaking the page.
+ */
+export async function readShowSeasons(showId: number): Promise<ShowSeasons | null> {
+  try {
+    const { data } = await adminFetch<{
+      status: string;
+      data?: { seasons?: { index: number; name: string; count: number }[]; episodes?: [number, number][] } | null;
+    }>(`/wp/v2/web/tv-show-seasons`, { query: { tv_show: showId } });
+    const d = data?.data;
+    if (!d || !Array.isArray(d.seasons) || !Array.isArray(d.episodes)) return null;
+    return {
+      seasons: d.seasons.map((s) => ({ index: Number(s.index), name: String(s.name ?? "").trim(), count: Number(s.count) || 0 })),
+      byEpisode: new Map(d.episodes.map(([id, idx]) => [Number(id), Number(idx)])),
+    };
+  } catch (e) {
+    // Next signals (a dynamic-render bail-out during a build, redirects) are
+    // not failures: they must reach Next, not become "no data".
+    unstable_rethrow(e);
+    if (e instanceof AdminAuthError) throw e;
+    if (e instanceof AdminApiError && e.status === 404) return null;
+    console.warn(`[seasons] ${e instanceof AdminApiError ? `WP ${e.status} on ${e.path}: ${e.detail}` : e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
 }
 
 export function readShowEpisodes(showId: number, token?: string): Promise<AdminEpisode[]> {

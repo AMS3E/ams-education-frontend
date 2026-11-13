@@ -1,0 +1,13 @@
+/* ADMIN TEXT SIZE (owner, 2026-11-12: tried a Normal / Large switch, kept
+ * Large for everyone and dropped the switch). Every px font size in css()
+ * compiles to calc(Npx * var(--admin-text, 1)) (panda.config.ts
+ * `utilities.fontSize`), and field / text-button heights do the same, so this
+ * one number makes the whole admin 12.5% bigger: 14px body text -> 15.75,
+ * 12px small text -> 13.5.
+ *
+ * Scoped like quiet-scrollbars.css: html:has([data-admin-root]) reaches the
+ * dialogs and menus the admin portals into <body>, and the public site (and
+ * the sign-in page, outside the admin layout) never match, so they stay at 1. */
+html:has([data-admin-root]) {
+  --admin-text: 1.125;
+}

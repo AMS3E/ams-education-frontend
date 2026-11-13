@@ -28,6 +28,7 @@ import { countPosts, listPosts, mapFastRow, type AdminPostRow, type FastPostRow 
 import { DEFAULT_STATUSES, clampRange, isCustomRange, type DashRange, type DashRangeSpec } from "./constants";
 import { decodeEntities } from "@/lib/api/mappers";
 import type { Capabilities } from "@/lib/auth/session";
+import { siteWeekBounds } from "./site-time";
 
 export type DashScope = "all" | "own";
 
@@ -82,6 +83,47 @@ export interface DashToday {
   posts: number;
   /** Most-read story of the last 60 minutes; null on a quiet hour. */
   topHour: TopPost | null;
+  /** Hour by hour, 0..23 (plugin 1.11.0): site-wide views and stories per
+   *  hour, zeros for hours still to come. null when this path cannot say. */
+  hours: HourPoint[] | null;
+}
+
+export interface HourPoint {
+  /** 0..23 on the site clock. */
+  h: number;
+  views: number;
+  posts: number;
+}
+
+/** The calendar week, Monday to Sunday on the site clock (plugin 1.9.0; owner
+ *  rule 2026-11-10 — the strip counts weeks, not a rolling 7 days). */
+export interface DashWeek {
+  /** "2026-11-09" (the Monday) and "2026-11-15" (the Sunday). */
+  from: string;
+  to: string;
+  /** Site-wide views since Monday 00:00; null when this path cannot say. */
+  views: number | null;
+  /** Stories published since Monday — the newsroom's, or yours (scope). */
+  posts: number;
+  /** The newest of them, at most 8; null when this path cannot list them. */
+  stories: WeekStory[] | null;
+  /** Mon..Sun, always 7 (plugin 1.10.0): site-wide views and stories per day,
+   *  zeros for days still to come. null when this path cannot say. */
+  days: DashPoint[] | null;
+}
+
+export interface WeekStory {
+  id: number;
+  title: string;
+  authorName: string;
+  /** ISO-8601, site-local, as WordPress stored it. */
+  date: string;
+  /** fast-api 1.11.2+; absent on older plugins and the REST fallback. */
+  thumb?: string;
+  categoryNames?: string[];
+  /** Views since the week began (= all of them: it was published this week).
+   *  null = WPP has no summary table; absent = older plugin. */
+  views?: number | null;
 }
 
 export interface TopPost {
@@ -91,6 +133,8 @@ export interface TopPost {
   authorName: string;
   categoryNames: string[];
   date: string;
+  /** Featured-image URL (plugin 1.10.0); "" when none or not sent. */
+  thumb: string;
 }
 
 export interface DashAuthor {
@@ -112,6 +156,24 @@ export interface DashboardData {
   kpi: DashKpi;
   /** null = no trend available on this path (see the header). */
   series: DashPoint[] | null;
+  /** The long-window extras (fast-api 1.12.0; null on older plugins and on
+   *  every window up to 90 days that does not need them):
+   *  `pendingBefore` — the first day the daily-views book has reached; days
+   *    before it are still being added up and read as 0, so the chart leaves
+   *    them out and says so.
+   *  `rankFrom` — where the ranked list starts on a window past 90 days (it
+   *    covers the window's last 90 days only).
+   *  `viewsSince` — the oldest day with any view: the date picker's floor. */
+  pendingBefore: string | null;
+  rankFrom: string | null;
+  viewsSince: string | null;
+
+  /** What `series[].views` counts. "articles" from plugin 1.9.0 (its
+   *  `articleViews`); "site" before that — every tracked type, programs and
+   *  pages included — so the chart can label itself honestly either way. */
+  viewsScope: "articles" | "site";
+  /** null on a pre-1.9.0 plugin (the strip then shows "Needs fast-api 1.9.0"). */
+  week: DashWeek | null;
   queue: DashQueue;
   /** null for own-scope users and on the fallback path. */
   authors: DashAuthor[] | null;
@@ -137,9 +199,14 @@ interface FastDashboard {
   range: number;
   /** Absent before plugin 1.8.0. */
   custom?: { from: string; to: string } | null;
+  /** Absent before plugin 1.12.0. */
+  pendingBefore?: string | null;
+  rankFrom?: string | null;
+  viewsSince?: string | null;
   hasViews: boolean;
   kpi: DashKpi;
-  series: DashPoint[];
+  /** `articleViews` from plugin 1.9.0. */
+  series: (DashPoint & { articleViews?: number })[];
   queue: {
     pending: number;
     drafts: number;
@@ -151,18 +218,39 @@ interface FastDashboard {
   };
   authors: DashAuthor[] | null;
   top:
-    | { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string }[]
+    | { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string; thumb?: string }[]
     | null;
   /** Absent before plugin 1.7.0; null when the summary table is missing. */
   trending?:
-    | { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string }[]
+    | { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string; thumb?: string }[]
     | null;
   /** Absent before plugin 1.8.0. */
   today?: {
     views: number | null;
     viewsPrevSameTime: number | null;
     posts: number;
-    topHour: { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string } | null;
+    topHour: { id: number; title: string; views: number; authorName?: string; categoryNames?: string[]; date?: string; thumb?: string } | null;
+    /** Absent before plugin 1.11.0. */
+    hours?: HourPoint[] | null;
+  };
+  /** Absent before plugin 1.9.0. */
+  week?: {
+    from: string;
+    to: string;
+    views: number | null;
+    posts: number;
+    stories: {
+      id: number;
+      title: string;
+      authorName: string;
+      date: string;
+      /** Absent before plugin 1.11.2. */
+      thumb?: string;
+      categoryNames?: string[];
+      views?: number | null;
+    }[];
+    /** Absent before plugin 1.10.0. */
+    days?: DashPoint[];
   };
   recent: FastPostRow[];
 }
@@ -196,7 +284,30 @@ export async function getDashboardDataFast(spec: DashRangeSpec, token?: string):
     custom: d.custom ?? null,
     hasViews: d.hasViews,
     kpi: d.kpi,
-    series: d.series ?? null,
+    // 1.9.0 sends `articleViews` beside the site-wide `views`; the chart is
+    // the ARTICLE chart, so it reads the former whenever it is there.
+    series: d.series
+      ? d.series.map((p) => ({ d: p.d, views: p.articleViews ?? p.views, posts: p.posts }))
+      : null,
+    viewsScope: d.series?.[0]?.articleViews !== undefined ? "articles" : "site",
+    pendingBefore: d.pendingBefore ?? null,
+    rankFrom: d.rankFrom ?? null,
+    viewsSince: d.viewsSince ?? null,
+    week: d.week
+      ? {
+          from: d.week.from,
+          to: d.week.to,
+          views: d.week.views,
+          posts: d.week.posts,
+          stories: (d.week.stories ?? []).map((s) => ({
+            ...s,
+            title: decodeEntities(s.title ?? "").trim() || "(untitled)",
+            authorName: decodeEntities(s.authorName ?? ""),
+            ...(s.categoryNames ? { categoryNames: s.categoryNames.map((n) => decodeEntities(n)) } : {}),
+          })),
+          days: d.week.days ?? null,
+        }
+      : null,
     queue: {
       ...d.queue,
       comments: d.queue.comments ?? 0,
@@ -218,19 +329,21 @@ export async function getDashboardDataFast(spec: DashRangeSpec, token?: string):
           viewsPrevSameTime: d.today.viewsPrevSameTime,
           posts: d.today.posts,
           topHour: d.today.topHour ? mapTop(d.today.topHour) : null,
+          hours: d.today.hours ?? null,
         }
       : null,
     recent: (d.recent ?? []).map(mapFastRow),
   };
 }
 
-function mapTop(p: {
+export function mapTop(p: {
   id: number;
   title: string;
   views: number;
   authorName?: string;
   categoryNames?: string[];
   date?: string;
+  thumb?: string;
 }): TopPost {
   return {
     id: p.id,
@@ -239,6 +352,7 @@ function mapTop(p: {
     authorName: decodeEntities(p.authorName ?? ""),
     categoryNames: p.categoryNames ?? [],
     date: p.date ?? "",
+    thumb: p.thumb ?? "",
   };
 }
 
@@ -268,6 +382,7 @@ async function fetchTopRest(range: "last30days" | "last24hours", token?: string)
       authorName: "",
       categoryNames: [],
       date: "",
+      thumb: "",
     }));
   } catch (e) {
     if (e instanceof AdminAuthError) throw e;
@@ -346,7 +461,8 @@ export async function getDashboardData(
   const scope = scopeOf(caps);
   const mine = scope === "own" ? userId : undefined;
 
-  const [published7, published14, pending, drafts, draftsStale, scheduled, top, trending, recent, oldest] =
+  const { from: weekFrom, to: weekTo } = siteWeekBounds();
+  const [published7, published14, pending, drafts, draftsStale, scheduled, top, trending, recent, oldest, weekPosts, weekStories] =
     await Promise.all([
       // 6 and 13, not 7 and 14 — see siteMidnight's note. These must match the
       // fast path's windows or the same tile reads differently per path.
@@ -360,6 +476,8 @@ export async function getDashboardData(
       fetchTopRest("last24hours", token),
       fetchRecentRest(token),
       fetchOldestPending(mine, token),
+      safeCount({ author: mine, status: "publish", after: `${weekFrom}T00:00:00` }, token),
+      fetchWeekRest(weekFrom, mine, token),
     ]);
 
   return {
@@ -375,6 +493,13 @@ export async function getDashboardData(
       publishedPrev7: Math.max(0, published14 - published7),
     },
     series: null,
+    pendingBefore: null,
+    rankFrom: null,
+    viewsSince: null,
+    viewsScope: "site",
+    // No views on this path (WPP REST has no bounded sum), but the week's
+    // stories are plain post queries, so the strip and the list still work.
+    week: { from: weekFrom, to: weekTo, views: null, posts: weekPosts, stories: weekStories, days: null },
     queue: { pending, drafts, draftsStale, scheduled, comments: 0, oldest },
     authors: null,
     top,
@@ -382,6 +507,36 @@ export async function getDashboardData(
     today: null,
     recent,
   };
+}
+
+/** The week's newest published stories over WP REST (fallback path only). */
+async function fetchWeekRest(weekFrom: string, authorId: number | undefined, token?: string): Promise<WeekStory[] | null> {
+  try {
+    const { data } = await adminFetch<
+      { id: number; date: string; title?: { rendered?: string }; _embedded?: { author?: { name?: string }[] } }[]
+    >("/wp/v2/posts", {
+      token,
+      query: {
+        per_page: 8,
+        status: "publish",
+        author: authorId,
+        after: `${weekFrom}T00:00:00`,
+        orderby: "date",
+        order: "desc",
+        _fields: "id,date,title,author,_links,_embedded",
+        _embed: "author",
+      },
+    });
+    return (data ?? []).map((p) => ({
+      id: p.id,
+      title: decodeEntities(p.title?.rendered ?? "").trim() || "(untitled)",
+      authorName: p._embedded?.author?.[0]?.name ?? "",
+      date: p.date ?? "",
+    }));
+  } catch (e) {
+    if (e instanceof AdminAuthError) throw e;
+    return null;
+  }
 }
 
 async function fetchRecentRest(token?: string): Promise<AdminPostRow[]> {

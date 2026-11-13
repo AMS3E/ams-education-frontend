@@ -4,6 +4,11 @@ import { getPostForEdit, listPostTemplates, type EditablePost, type PostTemplate
 import { readCategories, type CategoryNode } from "@/lib/admin/categories";
 import { listAuthors, type AuthorOption } from "@/lib/admin/users";
 import { AdminAuthError } from "@/lib/admin/client";
+import { adminTitleT } from "@/lib/admin/title";
+
+export async function generateMetadata() {
+  return adminTitleT("articles.page.edit");
+}
 
 // The article editor, loading the real post selected by [id] plus the category
 // tree, both as the logged-in user.

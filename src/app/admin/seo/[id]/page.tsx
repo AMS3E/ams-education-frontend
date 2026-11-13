@@ -3,6 +3,11 @@ import SeoPanel from "@/components/admin/seo/SeoPanel";
 import { getSession } from "@/lib/auth/session";
 import { getPostForEdit, type EditablePost } from "@/lib/admin/post-edit";
 import { AdminAuthError } from "@/lib/admin/client";
+import { adminTitleT } from "@/lib/admin/title";
+
+export async function generateMetadata() {
+  return adminTitleT("articles.page.editSeo");
+}
 
 export default async function AdminSeoDetailPage({
   params,

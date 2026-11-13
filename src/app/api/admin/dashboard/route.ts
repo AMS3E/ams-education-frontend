@@ -10,8 +10,9 @@ import { bffAuthRequired, bffError } from "@/lib/admin/bff";
 //
 // The window is either `range` (7/30/90, clamped server-side — a 365-day
 // aggregate over WPP's summary table measured 57 seconds live) or a custom
-// `from`/`to` pair (Y-m-d; the plugin re-validates and clamps the span to 90
-// days, so this route only shape-checks). The user's capabilities go down to
+// `from`/`to` pair (Y-m-d; the plugin re-validates it — up to 90 days before
+// fast-api 1.12.0, any span since, past 90 days from its daily-views book —
+// so this route only shape-checks). The user's capabilities go down to
 // the FALLBACK only: the fast path reads the real ones out of the verified
 // token, and never trusts what this route thinks.
 export async function GET(req: Request) {

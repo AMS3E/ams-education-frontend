@@ -7,6 +7,8 @@
 // is plain server code (reads next/headers) — import it from Route Handlers
 // or other server code, never a Client Component.
 
+import { translator, type MessageKey, type Translate } from "@/lib/i18n";
+import { en } from "@/lib/i18n/en";
 import { cookies } from "next/headers";
 import { SESSION_COOKIE } from "@/lib/auth/constants";
 import { normalizeUploadImage, type ImageBytes } from "./image-normalize";
@@ -66,8 +68,8 @@ const MAX_BYTES: Record<string, number> = {
  * ⚠ s3.ams.com.kh offload plugin behavior over REST is still being verified —
  * first live test tells us whether the offload layer honors this contract.
  */
-export async function uploadImage(file: unknown): Promise<UploadResult> {
-  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Pick a file first." };
+export async function uploadImage(file: unknown, t: Translate = translator(en)): Promise<UploadResult> {
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: t("core.upload.pickFile") };
   // The browser's declared type picks the lane (and the cap). An EMPTY type is
   // treated as an image: that is what some OS/browser pairs report for AVIF
   // and HEIC — exactly the files the gate exists for — and the sniff refuses
@@ -75,11 +77,11 @@ export async function uploadImage(file: unknown): Promise<UploadResult> {
   const declared = file.type;
   const root = declared ? declared.split("/")[0] : "image";
   const cap = MAX_BYTES[root];
-  if (!cap) return { ok: false, error: "Only images, video and audio can be uploaded." };
-  if (file.size > cap) return { ok: false, error: `Keep ${root} uploads under ${Math.round(cap / (1024 * 1024))} MB.` };
+  if (!cap) return { ok: false, error: t("core.upload.wrongType") };
+  if (file.size > cap) return { ok: false, error: t("core.upload.tooBig", { kind: t(`core.upload.kind.${root}` as MessageKey), mb: Math.round(cap / (1024 * 1024)) }) };
 
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token) return { ok: false, authExpired: true, error: "Session expired — log in again." };
+  if (!token) return { ok: false, authExpired: true, error: t("core.upload.expired") };
 
   let body: ImageBytes = new Uint8Array(await file.arrayBuffer());
   let type = declared;
@@ -116,18 +118,18 @@ export async function uploadImage(file: unknown): Promise<UploadResult> {
     signal: AbortSignal.timeout(root === "image" ? 120_000 : 600_000),
   }).catch(() => null);
 
-  if (!res) return { ok: false, error: "Couldn't reach WordPress." };
-  if (res.status === 401) return { ok: false, authExpired: true, error: "Session expired — log in again." };
+  if (!res) return { ok: false, error: t("core.upload.wpUnreachable") };
+  if (res.status === 401) return { ok: false, authExpired: true, error: t("core.upload.expired") };
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
     console.warn(`[uploadImage] WP ${res.status}: ${detail.slice(0, 200)}`);
-    return { ok: false, error: `WordPress rejected the upload (${res.status}).` };
+    return { ok: false, error: t("core.upload.rejected", { status: res.status }) };
   }
 
   const created = (await res.json().catch(() => null)) as
     | { id?: number; source_url?: string; media_details?: { sizes?: Record<string, { source_url?: string }> } }
     | null;
-  if (!created?.id) return { ok: false, error: "Upload succeeded but the response was unreadable." };
+  if (!created?.id) return { ok: false, error: t("core.upload.unreadable") };
   return {
     ok: true,
     id: created.id,
