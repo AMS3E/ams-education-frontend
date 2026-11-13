@@ -948,7 +948,9 @@ function CreateShowCard({ programId, programTitle, onCreated }: { programId: num
   };
 
   // The program's name sits inside the sentence in bold: split around {title}.
-  const [bodyBefore, bodyAfter = ""] = t("programs.createCollectionBody").split("{title}");
+  // A wording without {title} (the Khmer one, owner 2026-11-13) shows no name.
+  const bodyParts = t("programs.createCollectionBody").split("{title}");
+  const [bodyBefore, bodyAfter = ""] = bodyParts;
 
   return (
     <Surface>
@@ -971,7 +973,7 @@ function CreateShowCard({ programId, programTitle, onCreated }: { programId: num
       {confirming ? (
         <ConfirmDialog title={t("programs.createCollectionTitle")} confirmLabel={t("programs.createCollection")} tone="default" onConfirm={() => void create()} onCancel={() => setConfirming(false)}>
           {bodyBefore}
-          <strong style={{ color: ac.text, fontWeight: 600 }}>{programTitle}</strong>
+          {bodyParts.length > 1 ? <strong style={{ color: ac.text, fontWeight: 600 }}>{programTitle}</strong> : null}
           {bodyAfter}
         </ConfirmDialog>
       ) : null}

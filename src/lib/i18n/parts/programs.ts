@@ -157,10 +157,10 @@ export const en = {
   "programs.noSeasonsYet": "No seasons or episodes yet",
   "programs.creatingBody": "Usually a few seconds — longer on a published program, where WordPress runs slow save hooks. Keep this tab open.",
   "programs.collectionBody": "Episodes live in a collection attached to the program. Create it once, then add seasons and episodes right here.",
-  "programs.startList": "Start the episode list",
+  "programs.startList": "Start Program Collection",
   "programs.createCollectionTitle": "Create the episode collection?",
   "programs.createCollection": "Create collection",
-  "programs.createCollectionBody": "This creates the TV-show collection for {title} in WordPress and links it to this program. It only needs to happen once. The collection stays a draft — it’s never a page on the site, only the shelf your episodes sit on.",
+  "programs.createCollectionBody": "This creates the TV-show collection for {title} in WordPress and links it to this program. It only needs to happen once.",
 
   // Server actions (program-actions.ts)
   "programs.errLatinSlug": "Give it a Latin URL slug (letters, digits, hyphens) — Khmer titles can't auto-slug.",
@@ -481,11 +481,11 @@ export const km: { [K in keyof typeof en]: string } = {
   "programs.creatingCollection": "កំពុងបង្កើតបណ្ដុំវគ្គ…",
   "programs.noSeasonsYet": "មិនទាន់មានរដូវកាល ឬវគ្គនៅឡើយ",
   "programs.creatingBody": "ជាធម្មតាប្រើពេលពីរបីវិនាទី — យូរជាងនេះសម្រាប់កម្មវិធីដែលបានផ្សាយ ព្រោះ WordPress រក្សាទុកយឺត។ សូមកុំបិទផ្ទាំងនេះ។",
-  "programs.collectionBody": "វគ្គត្រូវរក្សាទុកក្នុងបណ្ដុំមួយដែលភ្ជាប់នឹងកម្មវិធី។ បង្កើតវាម្ដង រួចបន្ថែមរដូវកាល និងវគ្គនៅទីនេះ។",
-  "programs.startList": "ចាប់ផ្ដើមបញ្ជីវគ្គ",
-  "programs.createCollectionTitle": "បង្កើតបណ្ដុំវគ្គឬ?",
-  "programs.createCollection": "បង្កើតបណ្ដុំ",
-  "programs.createCollectionBody": "វានឹងបង្កើតបណ្ដុំកម្មវិធីទូរទស្សន៍សម្រាប់ {title} ក្នុង WordPress ហើយភ្ជាប់វាទៅកម្មវិធីនេះ។ ត្រូវធ្វើតែម្ដងប៉ុណ្ណោះ។ បណ្ដុំនេះនៅជាសេចក្ដីព្រាងជានិច្ច — វាមិនមែនជាទំព័រលើគេហទំព័រទេ គ្រាន់តែជាកន្លែងដាក់វគ្គរបស់អ្នក។",
+  "programs.collectionBody": "បង្កើតតែម្ដង រួចបន្ថែមរដូវកាល និងវគ្គនៅទីនេះ។",
+  "programs.startList": "ចាប់ផ្តើមកម្មវិធី",
+  "programs.createCollectionTitle": "ធ្វើការ ចាប់ផ្តើមកម្មវិធីឬ?",
+  "programs.createCollection": "ចាប់ផ្តើមកម្មវិធី",
+  "programs.createCollectionBody": "បង្កើតតែម្ដង រួចបន្ថែមរដូវកាល និងវគ្គនៅទីនេះ អរគុណ។",
 
   // Server actions (program-actions.ts)
   "programs.errLatinSlug": "សូមដាក់អាសយដ្ឋានជាអក្សរឡាតាំង (អក្សរ លេខ សញ្ញា -) — ចំណងជើងខ្មែរមិនអាចបង្កើតអាសយដ្ឋានដោយស្វ័យប្រវត្តិទេ។",

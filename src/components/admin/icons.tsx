@@ -93,6 +93,8 @@ export const ICONS = {
   // Warning triangle (Lucide triangle-alert): the editor's blocking-warning toast.
   // The (!) hint beside a field label (ui.tsx InfoTip).
   hint: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5v5.5 M12 16.5h.01",
+  send: "M14.5 21.5a.6.6 0 0 0 1.1-.05L22 3.6a.6.6 0 0 0-.75-.75L3.6 9.3a.6.6 0 0 0-.05 1.1l7.4 3.15a1.2 1.2 0 0 1 .65.65z M21.85 2.15L10.9 13.1",
+  alertCircle: "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z M12 8v4 M12 16h.01",
   alert: "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z M12 9v4 M12 17h.01",
 } as const;
 

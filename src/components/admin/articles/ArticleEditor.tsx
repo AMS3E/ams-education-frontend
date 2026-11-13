@@ -23,6 +23,7 @@ import { searchTags, type TagOption } from "@/lib/admin/editor-actions";
 import { createTag } from "@/lib/admin/screen-actions";
 import MediaPicker from "../MediaPicker";
 import ConfirmDialog from "../ConfirmDialog";
+import PublishReview from "./PublishReview";
 import LegacySiteChip, { startLegacyRefresh } from "../LegacySiteChip";
 import YoastMetabox from "../seo/YoastMetabox";
 import { type BodyEditorHandle } from "./BodyEditor";
@@ -533,6 +534,9 @@ export default function ArticleEditor({
   const [confirmOffline, setConfirmOffline] = useState(false);
   /** wp-admin's "Are you ready to publish?" step — see onPrimary. */
   const [confirmPublish, setConfirmPublish] = useState(false);
+  /** The title as it stood when the publish question opened (the title is an
+   *  uncontrolled contentEditable, read from its ref only in handlers). */
+  const [reviewTitle, setReviewTitle] = useState("");
 
   /** Snackbar for warnings that must interrupt (blocking a publish) — the top
    *  bar's quiet status line is easy to miss with your eyes on the button. */
@@ -1162,6 +1166,7 @@ export default function ArticleEditor({
         promptForSlug();
       } else {
         setToast(null); // the slug hint from a previous press must not sit under the question
+        setReviewTitle((titleRef.current ? titleRef.current.innerText : titleTextRef.current).trim());
         setConfirmPublish(true);
       }
       return;
@@ -1682,29 +1687,41 @@ export default function ArticleEditor({
         </ConfirmDialog>
       ) : null}
 
-      {/* The one question before an article goes live — and ONLY the question
-          (owner's call, 2026-08-27): no address, no summary, no note. The slug
-          was already checked before this opened (onPrimary), so there is
-          nothing left to fill in here. */}
+      {/* The last look before an article goes live (owner's pick "C",
+          2026-11-13): the article as it will be shared (featured image,
+          title, categories, slug) and a red Note for a missing featured image
+          or category. A reminder, not a block: Publish still works. The slug
+          was already checked before this opened (onPrimary). */}
       {confirmPublish ? (
         <ConfirmDialog
           title={t(primarySchedules ? "articles.confirm.readySchedule" : "articles.confirm.readyPublish")}
           confirmLabel={t(primarySchedules ? "articles.primary.schedule" : "action.publish")}
           busyLabel={t(primarySchedules ? "articles.primary.scheduling" : "articles.primary.publishing")}
           tone="default"
+          size="lg"
+          confirmIcon={primarySchedules ? "calendar" : "send"}
           busy={saving}
           error={saveMsg?.kind === "err" ? saveMsg.text : null}
           onConfirm={() => void applyPublish()}
           onCancel={() => setConfirmPublish(false)}
         >
-          {/* Scheduling has one fact worth confirming — the moment. The bare
-              publish question stays bare (owner's call, 2026-08-27). */}
-          {primarySchedules && pubDate ? (
-            <>
-              {t("articles.confirm.goesLiveA")} <strong style={{ color: ac.text, fontWeight: 600 }}>{siteDateLong(locale, pubDate)}</strong>{" "}
-              {t("articles.confirm.goesLiveB")}
-            </>
-          ) : null}
+          <PublishReview
+            title={reviewTitle}
+            hasImage={featuredId > 0}
+            thumb={featuredThumb}
+            // The deepest checked categories only: selection is ancestor-
+            // closed, so a parent is always checked alongside its child.
+            categories={selectedCategories.filter((c) => !selectedCategories.some((o) => o.parent === c.id)).map((c) => c.name)}
+            slug={slug.trim()}
+          >
+            {/* Scheduling has one more fact worth confirming: the moment. */}
+            {primarySchedules && pubDate ? (
+              <>
+                {t("articles.confirm.goesLiveA")} <strong style={{ color: ac.text, fontWeight: 600 }}>{siteDateLong(locale, pubDate)}</strong>{" "}
+                {t("articles.confirm.goesLiveB")}
+              </>
+            ) : null}
+          </PublishReview>
         </ConfirmDialog>
       ) : null}
 

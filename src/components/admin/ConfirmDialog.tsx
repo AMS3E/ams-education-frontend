@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { css, cx } from "@/styled-system/css";
 import { ac } from "./tokens";
 import { Button } from "./ui";
+import type { IconName } from "./icons";
 import { useT } from "./i18n";
 import { cornerDotsClass } from "./brand";
 
@@ -22,6 +23,8 @@ export default function ConfirmDialog({
   confirmLabel,
   busyLabel,
   tone = "danger",
+  size = "md",
+  confirmIcon,
   busy = false,
   error = null,
   onConfirm,
@@ -36,6 +39,11 @@ export default function ConfirmDialog({
   /** "danger" paints the confirm button in the error red, kept distinct from
    *  the AMS brand accent so destructive never looks like primary. */
   tone?: "danger" | "default";
+  /** "lg" = the publish review (owner's pick "C", 2026-11-13): wider, a
+   *  bolder question, taller buttons, room for the article card. */
+  size?: "md" | "lg";
+  /** An icon on the confirm button (the publish review's send arrow). */
+  confirmIcon?: IconName;
   busy?: boolean;
   error?: string | null;
   onConfirm: () => void;
@@ -43,6 +51,7 @@ export default function ConfirmDialog({
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const t = useT();
+  const lg = size === "lg";
 
   // Escape closes — but not mid-write, when the action is already in flight.
   useEffect(() => {
@@ -80,6 +89,7 @@ export default function ConfirmDialog({
         aria-modal="true"
         data-form
         aria-label={title}
+        data-size={size}
         onClick={(e) => e.stopPropagation()}
         className={css({
           position: "relative",
@@ -87,15 +97,30 @@ export default function ConfirmDialog({
           width: "min(460px, 100%)",
           borderRadius: "14px",
           padding: "20px 20px 18px",
+          "&[data-size=lg]": { width: "min(500px, 100%)", padding: "22px 22px 20px" },
           animation: "adminPopIn 200ms token(easings.adminOut)",
           _motionReduce: { animation: "adminFadeIn token(durations.adminBase) ease" },
         })}
         style={{ background: ac.surface, boxShadow: ac.shadowMd, color: ac.text }}
       >
         <span aria-hidden className={cx(cornerDotsClass, css({ top: 0, right: 0, width: "200px", height: "110px" }))} />
-        <h2 className={css({ position: "relative", margin: 0, fontSize: "17px", fontWeight: 600, letterSpacing: "-0.01em", "[lang=km] &": { letterSpacing: 0 }, lineHeight: 1.3 })}>{title}</h2>
+        <h2
+          className={css({
+            position: "relative",
+            margin: 0,
+            fontSize: "17px",
+            fontWeight: 600,
+            letterSpacing: "-0.01em",
+            "[lang=km] &": { letterSpacing: 0 },
+            lineHeight: 1.3,
+            "[data-size=lg] > &": { fontSize: "18px", fontWeight: 700, lineHeight: 1.45, textWrap: "balance" },
+            "[lang=km] [data-size=lg] > &": { lineHeight: 1.65 },
+          })}
+        >
+          {title}
+        </h2>
         {children ? (
-          <div className={css({ position: "relative", fontSize: "14px", lineHeight: 1.6, marginTop: "8px" })} style={{ color: ac.sub }}>
+          <div className={css({ position: "relative", fontSize: "14px", lineHeight: 1.6, marginTop: "8px", "[data-size=lg] > &": { marginTop: "14px" } })} style={{ color: ac.sub }}>
             {children}
           </div>
         ) : null}
@@ -107,10 +132,10 @@ export default function ConfirmDialog({
         ) : null}
 
         <div className={css({ position: "relative", display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "20px", flexWrap: "wrap" })}>
-          <Button ref={cancelRef} variant="ghost" onClick={onCancel} disabled={busy}>
+          <Button ref={cancelRef} variant="ghost" size={lg ? "lg" : "md"} onClick={onCancel} disabled={busy}>
             {t("action.cancel")}
           </Button>
-          <Button variant={tone === "danger" ? "danger" : "primary"} onClick={onConfirm} disabled={busy} busy={busy}>
+          <Button variant={tone === "danger" ? "danger" : "primary"} size={lg ? "lg" : "md"} icon={confirmIcon} onClick={onConfirm} disabled={busy} busy={busy}>
             {busy ? (busyLabel ?? t("core.working")) : confirmLabel}
           </Button>
         </div>
