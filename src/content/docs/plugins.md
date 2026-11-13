@@ -14,7 +14,7 @@ The source of every plugin we wrote lives in `docs/wordpress/` in this repositor
 
 | Plugin | Repo version | Live on infotainment | What breaks without it |
 |---|---|---|---|
-| AMS Frontend API | 1.29.0 | 1.28.0, active | Sign-in, every save, programs and seasons |
+| AMS Frontend API | 1.31.0 | 1.31.0, active | Sign-in, every save, programs and seasons |
 | AMS Fast Read API | 1.12.1 | 1.12.1, installed and **deactivated on purpose** | Lists turn slow, views numbers disappear |
 | AMS Permalink | 1.0.0 | 1.0.0, active | New article addresses and old-link forwarding |
 | AMS Ads Manager | 3.0.0 | 3.0.0, active | Every Damrei ad and the MSA popup |
@@ -38,7 +38,7 @@ What the dashboard uses it for:
 
 **Other sites:** economy and education run older builds (last recorded: economy 1.26.0, education 1.24.0). They still carry the two season bugs fixed here in 1.25.1 and 1.25.2.
 
-> **Version line drift.** The `Version:` line in the header says 1.29.0, while the `AMS_AFA_VERSION` constant further down still says 1.23.0. The header is what wp-admin shows. The constant only feeds a cache key, so bump both when you release.
+> **Version line drift.** The `Version:` line in the header says 1.31.0, while the `AMS_AFA_VERSION` constant further down still says 1.23.0. The header is what wp-admin shows. The constant only feeds a cache key, so bump both when you release.
 
 > **The token secret.** Tokens are signed with a key derived from WordPress's own salts in `wp-config.php`. Changing a user's password cancels all of that user's tokens. Changing the salts cancels everyone's.
 

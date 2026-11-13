@@ -36,7 +36,7 @@ Most writes are **server actions**: functions the screen calls on the server, wi
 
 ## AMS Frontend API
 
-**Ours.** The plugin `ams-frontend-api.php` (source in `docs/wordpress/`, version 1.29.0 in this repo). It is installed and active. Every path below starts with `https://infotainment.ams.com.kh/wp-json`.
+**Ours.** The plugin `ams-frontend-api.php` (source in `docs/wordpress/`, version 1.31.0 in this repo). It is installed and active. Every path below starts with `https://infotainment.ams.com.kh/wp-json`.
 
 > **Same street, two owners.** Our plugin and AMS3E-API (not ours) both put their routes under `/wp/v2/web/`. The path alone does not tell you who owns a route. The lists on this page do.
 
@@ -63,6 +63,9 @@ Most writes are **server actions**: functions the screen calls on the server, wi
 | GET | `/wp/v2/web/tv-show-episodes?tv_show=<id>` | Published episodes of a show, in pages (`page_no`, `page_size`), with run time and release date. | Program page, Episodes (slow-road twin of fast `episodes`) | Public |
 | GET | `/wp/v2/web/tv-show-seasons?tv_show=<id>` | A show's real seasons (wp-admin's Seasons & Episodes box) and which season each published episode sits in. | Program page, season tabs and the episode dialog's season picker | Public |
 | POST | `/wp/v2/web/tv-show-seasons/delete` | Removes one EMPTY season. Body `{ tv_show, index, name }`. 409 if an episode is still in it or the season changed since the page loaded. | Program page, Episodes | Whoever may edit that show |
+| GET | `/wp/v2/web/episodes-index?filter=all\|none&q=&page=` | Every episode with its program and season, a "No program" filter (an episode no live program lists), counts, and the programs episodes may be moved to. `ids=1` returns only the matching ids. (1.31.0) | Programs › All episodes | Whoever may edit episodes |
+| POST | `/wp/v2/web/episodes/move` | Files episodes into a program's season, the same way an episode save does; addresses never change. Body `{ ids, tv_show, season: { index, name } }`. Works ~15 s per call and returns `left` for the rest. (1.31.0) | Programs › All episodes | Whoever may edit that show |
+| POST | `/wp/v2/web/episodes/trash` | Moves episodes to the trash. Body `{ ids }`; returns `left` like move. (1.31.0) | Programs › All episodes | Whoever may delete episodes |
 | GET | `/wp/v2/web/program?id=<id>` | One published program with its artwork and fields. | Program page header (backdrop picture) | Public |
 
 ### Profile, settings, roles

@@ -91,11 +91,15 @@ export default function EpisodesList({
   const params = useSearchParams();
   const pathname = usePathname();
   const askedNew = linked && params.get("do") === "episode";
-  const [dialog, setDialog] = useState<AdminEpisode | "new" | null>(askedNew ? "new" : null);
-  // Drop ?do= from the address once it has done its job, so a reload or a
-  // shared link doesn't open the dialog again.
+  // All episodes' "Open" lands here as ?ep=<id> (2026-11-13): that episode's
+  // dialog opens straight away.
+  const askedEp = Number(params.get("ep")) || 0;
+  const askedEpisode = askedEp ? episodes.find((e) => e.id === askedEp) : undefined;
+  const [dialog, setDialog] = useState<AdminEpisode | "new" | null>(askedNew ? "new" : (askedEpisode ?? null));
+  // Drop ?do= / ?ep= from the address once they have done their job, so a
+  // reload or a shared link doesn't open the dialog again.
   useEffect(() => {
-    if (params.get("do") === "episode") router.replace(pathname, { scroll: false });
+    if (params.get("do") === "episode" || params.get("ep")) router.replace(pathname, { scroll: false });
   }, [params, pathname, router]);
   const [overlay, setOverlay] = useState<Record<number, AdminEpisode>>({});
   const [removed, setRemoved] = useState<Record<number, true>>({});

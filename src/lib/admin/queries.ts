@@ -21,6 +21,7 @@ import type { AuthorOption } from "./users";
 import type { ProgramItem } from "./programs";
 import type { MediaListResult } from "./media";
 import type { TagListResult } from "./tags";
+import type { EpisodeIndexQuery, EpisodeIndexResult } from "./episodes-index";
 
 /** The Articles list's filter state, normalized (status always set — the
  *  screen defaults it to DEFAULT_STATUSES) so one logical view maps to one
@@ -92,6 +93,9 @@ export const adminKeys = {
   categories: ["admin", "categories"] as const,
   authors: ["admin", "authors"] as const,
   programs: ["admin", "programs"] as const,
+  /** Every All Episodes view — the invalidation target after a move or trash. */
+  episodesRoot: ["admin", "episodes"] as const,
+  episodes: (f: EpisodeIndexQuery) => ["admin", "episodes", f.filter, f.q, f.page] as const,
   /** Per-menu: switching menus keeps each one's items cached. */
   menus: (slug: string) => ["admin", "menus", slug] as const,
 };
@@ -228,6 +232,16 @@ export function usePrograms() {
   });
 }
 
+export type EpisodeIndexPayload = EpisodeIndexResult & { fetchedAt: number };
+
+export function useEpisodeIndex(f: EpisodeIndexQuery) {
+  return useQuery({
+    queryKey: adminKeys.episodes(f),
+    queryFn: () => bffGet<EpisodeIndexPayload>(`/api/admin/episodes${qs({ filter: f.filter === "none" ? "none" : "", q: f.q, page: f.page })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useMediaList(f: MediaListFilters) {
   return useQuery({
     queryKey: adminKeys.media(f),
@@ -258,7 +272,8 @@ export type ScreenKey =
   | "tags"
   | "programs"
   | "media"
-  | "menus";
+  | "menus"
+  | "episodes";
 
 export function useScreenRefresh(_screen: ScreenKey, keys: readonly (readonly unknown[])[]) {
   const queryClient = useQueryClient();

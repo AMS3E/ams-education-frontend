@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AMS Frontend API
  * Description: General-purpose endpoints for the AMS Education Next.js frontend (add new ones here as needed). Read-only + a standalone hero-slider embed + the homepage featured-program picker + anonymous REST commenting + per-user login tokens for authenticated writes + program custom-meta exposed to REST + skips AMS Cache's synchronous page warmer on dashboard writes (96s -> under 1s). Self-contained — deactivate/delete anytime with zero effect on anything else.
- * Version:     1.29.0
+ * Version:     1.31.0
  * Author:      Soth Kimleng
  *
  * Standalone "add endpoints as needed" API file, separate from the legacy
@@ -143,7 +143,7 @@
  *        (ams_afa_slider_alias) rather than from a hand-kept list.
  *
  * ── Behaviour changes ────────────────────────────────────────────────────────
- *  EDUCATION EDITION (2026-11-13): infotainment's 1.29.0 as-is, except the
+ *  EDUCATION EDITION (2026-11-13): infotainment's 1.31.0 as-is, except the
  *        embed origins (ams_afa_embed_origins). Education's own line ran
  *        1.22.5 -> 1.23.0 (the article placeholder, = infotainment 1.24.0) ->
  *        1.24.0 (dropped the category-permalink writer). From here all three
@@ -152,6 +152,19 @@
  *        silent removal of a season that became empty (1.28.0's explicit
  *        delete replaces it), and an unused `web/episode/sync` route plus the
  *        `ams_season_sync` field on episode writes.
+ *
+ *  All Episodes (1.31.0): new GET `episodes-index` (every episode with its
+ *        program, a "No program" filter and counts, plus the programs the
+ *        dashboard may move episodes to) and POST `episodes/move` /
+ *        `episodes/trash` (time-boxed batches). Nothing existing changes.
+ *
+ *  Trash does not block an address (1.30.0): the program and episode
+ *        address writers skipped an address another post held, even when
+ *        that post was in the trash, so a program made again after a test
+ *        copy was trashed stayed at /movie/ (education soth-kimleng,
+ *        2026-11-13). A trashed or deleted holder no longer counts; its dead
+ *        address is removed and the new post takes it. Saving such a program
+ *        once from the dashboard moves it to /program/<slug>.
  *
  *  Episode address (1.29.0): an episode made from the DASHBOARD never got a
  *        Custom Permalinks address (the hand-made ones are typed in wp-admin),
@@ -2275,7 +2288,8 @@ add_action( 'rest_api_init', function () {
  * address), if the program has NO address yet and a Latin slug, write
  * `program/<slug>` (the majority spelling, no trailing slash). Never touches
  * an address that exists, so a hand-typed one always wins; skips a slug whose
- * address another post already holds. A save of an older dashboard program
+ * address another LIVE post already holds (a trashed one does not count,
+ * 1.30.0). A save of an older dashboard program
  * (soth-kimleng) fills its address in the same way.
  *
  * Custom Permalinks memoises "which post owns this path" in the object cache
@@ -2283,6 +2297,41 @@ add_action( 'rest_api_init', function () {
  * Permalink clears); a path asked for before it existed may be remembered as
  * nobody's, so both spellings are cleared.
  */
+/**
+ * 1.30.0. Which post holds a Custom Permalinks address, for the program and
+ * episode writers below. A post in the TRASH (or meta left by a deleted post)
+ * does not count: Custom Permalinks serves only live posts, so its address is
+ * dead, yet it blocked the program it was an earlier test copy of (education,
+ * 2026-11-13: soth-kimleng, made again after the first went to the trash,
+ * stayed at /movie/). The dead copy's address is removed, so the new post
+ * takes it over and a later restore of the old one cannot clash with it.
+ * Returns the id of a non-trashed post holding the address, else 0.
+ */
+function ams_afa_address_holder( $address, $post_id ) {
+    global $wpdb;
+    $rows = $wpdb->get_results(
+        $wpdb->prepare(
+            "SELECT pm.post_id, p.post_status FROM {$wpdb->postmeta} pm
+             LEFT JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+             WHERE pm.meta_key = 'custom_permalink' AND pm.meta_value IN (%s, %s) AND pm.post_id <> %d",
+            $address,
+            $address . '/',
+            (int) $post_id
+        )
+    );
+    $holder = 0;
+    foreach ( (array) $rows as $row ) {
+        if ( null === $row->post_status || 'trash' === $row->post_status ) {
+            delete_post_meta( (int) $row->post_id, 'custom_permalink' );
+            delete_post_meta( (int) $row->post_id, 'custom_permalink_language' );
+            error_log( '[ams-afa] address ' . $address . ' taken back from trashed/deleted post ' . $row->post_id . ' for post ' . (int) $post_id );
+        } elseif ( ! $holder ) {
+            $holder = (int) $row->post_id;
+        }
+    }
+    return $holder;
+}
+
 add_action( 'rest_after_insert_movie', 'ams_afa_program_address', 20, 1 );
 
 function ams_afa_program_address( $post ) {
@@ -2298,14 +2347,7 @@ function ams_afa_program_address( $post ) {
         return; // Draft without a slug yet, or a percent-encoded Khmer one.
     }
     $address = 'program/' . $slug;
-    $taken   = $wpdb->get_var(
-        $wpdb->prepare(
-            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = 'custom_permalink' AND meta_value IN (%s, %s) AND post_id <> %d LIMIT 1",
-            $address,
-            $address . '/',
-            $post->ID
-        )
-    );
+    $taken   = ams_afa_address_holder( $address, $post->ID );
     if ( $taken ) {
         error_log( '[ams-afa] program address ' . $address . ' already belongs to post ' . $taken . '; movie ' . $post->ID . ' keeps /movie/' );
         return;
@@ -2379,14 +2421,7 @@ function ams_afa_episode_address( $post ) {
         $base = 'program/' . $movie_slug;
     }
     $address = $base . '/s' . $season . 'e' . $number;
-    $taken   = $wpdb->get_var(
-        $wpdb->prepare(
-            "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = 'custom_permalink' AND meta_value IN (%s, %s) AND post_id <> %d LIMIT 1",
-            $address,
-            $address . '/',
-            $post->ID
-        )
-    );
+    $taken   = ams_afa_address_holder( $address, $post->ID );
     if ( $taken ) {
         error_log( '[ams-afa] episode address ' . $address . ' already belongs to post ' . $taken . '; episode ' . $post->ID . ' keeps /episode/' );
         return;
@@ -2395,6 +2430,238 @@ function ams_afa_episode_address( $post ) {
     foreach ( array( $address, $address . '/' ) as $path ) {
         wp_cache_delete( 'cp$_' . str_replace( '/', '-', $path ) . '_#cp', 'custom_permalinks' );
     }
+}
+
+/* ─────────── All Episodes  (GET episodes-index, POST episodes/move|trash) ─── */
+
+/**
+ * 1.31.0. The dashboard's All Episodes page (owner, 2026-11-13): every
+ * episode on the site, with a "No program" filter, so a PERSON decides what
+ * happens to episodes left behind by a deleted program (deleting a program
+ * deliberately leaves its episodes alone, so an accidental delete never takes
+ * them with it) and to the 2024 Daily Feed episodes that were saved with no
+ * program link at all.
+ *
+ * "Has a program" = its `_tv_show_id` names an episode container that a
+ * not-trashed program (`movie`) points at through `_khi_tv_show_id`, or a
+ * PUBLISHED tv_show that is a program on its own (vanna-yeatra). Anything
+ * else (0, a missing or trashed show, a draft container nobody points at) is
+ * "No program". Read-only GET; the two POSTs work in time-boxed batches and
+ * report what is left, so the dashboard loops with a progress line.
+ */
+
+/** show id => array( program_id, title, status, type ). */
+function ams_afa_episode_programs() {
+    global $wpdb;
+    $out  = array();
+    $rows = $wpdb->get_results(
+        "SELECT p.ID, p.post_title, p.post_status, pm.meta_value AS show_id FROM {$wpdb->posts} p
+         INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_khi_tv_show_id'
+         INNER JOIN {$wpdb->posts} s ON s.ID = pm.meta_value AND s.post_type = 'tv_show' AND s.post_status NOT IN ('trash', 'auto-draft')
+         WHERE p.post_type = 'movie' AND p.post_status NOT IN ('trash', 'auto-draft', 'inherit')
+         ORDER BY p.ID DESC"
+    );
+    foreach ( (array) $rows as $r ) {
+        $sid = (int) $r->show_id;
+        if ( $sid > 0 && ! isset( $out[ $sid ] ) ) {
+            $out[ $sid ] = array( (int) $r->ID, (string) $r->post_title, (string) $r->post_status, 'movie' );
+        }
+    }
+    $shows = $wpdb->get_results( "SELECT ID, post_title FROM {$wpdb->posts} WHERE post_type = 'tv_show' AND post_status = 'publish'" );
+    foreach ( (array) $shows as $s ) {
+        if ( ! isset( $out[ (int) $s->ID ] ) ) {
+            $out[ (int) $s->ID ] = array( (int) $s->ID, (string) $s->post_title, 'publish', 'tv_show' );
+        }
+    }
+    return $out;
+}
+
+add_action( 'rest_api_init', function () {
+    register_rest_route( 'wp/v2/web', 'episodes-index', array(
+        'methods'             => 'GET',
+        'callback'            => 'ams_afa_episodes_index',
+        'permission_callback' => function () {
+            $type = get_post_type_object( 'episode' );
+            return $type && current_user_can( $type->cap->edit_posts );
+        },
+    ) );
+    register_rest_route( 'wp/v2/web', 'episodes/move', array(
+        'methods'             => 'POST',
+        'callback'            => 'ams_afa_episodes_move',
+        'permission_callback' => function ( $request ) {
+            $show = (int) $request->get_param( 'tv_show' );
+            return $show > 0 && current_user_can( 'edit_post', $show );
+        },
+    ) );
+    register_rest_route( 'wp/v2/web', 'episodes/trash', array(
+        'methods'             => 'POST',
+        'callback'            => 'ams_afa_episodes_trash',
+        'permission_callback' => function () {
+            $type = get_post_type_object( 'episode' );
+            return $type && current_user_can( $type->cap->delete_posts );
+        },
+    ) );
+} );
+
+function ams_afa_episodes_index( WP_REST_Request $req ) {
+    global $wpdb;
+    $filter   = 'none' === $req->get_param( 'filter' ) ? 'none' : 'all';
+    $q        = trim( (string) $req->get_param( 'q' ) );
+    $page     = max( 1, (int) $req->get_param( 'page' ) );
+    $per_page = min( 100, max( 1, (int) ( $req->get_param( 'per_page' ) ?: 50 ) ) );
+
+    $programs = ams_afa_episode_programs();
+    $rows     = $wpdb->get_results(
+        "SELECT p.ID, p.post_title, p.post_status, p.post_date,
+                MAX(CASE WHEN m.meta_key = '_tv_show_id' THEN m.meta_value END) AS show_id,
+                MAX(CASE WHEN m.meta_key = '_tv_show_season_id' THEN m.meta_value END) AS season_id,
+                MAX(CASE WHEN m.meta_key = '_episode_number' THEN m.meta_value END) AS label
+         FROM {$wpdb->posts} p
+         LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key IN ('_tv_show_id', '_tv_show_season_id', '_episode_number')
+         WHERE p.post_type = 'episode' AND p.post_status NOT IN ('trash', 'auto-draft', 'inherit')
+         GROUP BY p.ID ORDER BY p.post_date DESC, p.ID DESC"
+    );
+
+    $all = 0; $none = 0; $hits = array();
+    foreach ( (array) $rows as $r ) {
+        $has = isset( $programs[ (int) $r->show_id ] );
+        $all++;
+        if ( ! $has ) {
+            $none++;
+        }
+        if ( 'none' === $filter && $has ) {
+            continue;
+        }
+        if ( '' !== $q && false === mb_stripos( (string) $r->post_title, $q ) && false === mb_stripos( (string) $r->label, $q ) && (string) (int) $q !== (string) $r->ID ) {
+            continue;
+        }
+        $hits[] = $r;
+    }
+
+    // ids=1: every matching id and nothing else, for "Select all N".
+    if ( '1' === (string) $req->get_param( 'ids' ) ) {
+        return new WP_REST_Response( array( 'status' => 'OK', 'data' => array( 'ids' => array_map( function ( $r ) { return (int) $r->ID; }, $hits ) ) ), 200 );
+    }
+
+    $total  = count( $hits );
+    $slice  = array_slice( $hits, ( $page - 1 ) * $per_page, $per_page );
+    $season = array(); // show id => _seasons, read once per show on this page
+    $items  = array();
+    foreach ( $slice as $r ) {
+        $sid  = (int) $r->show_id;
+        $prog = isset( $programs[ $sid ] ) ? $programs[ $sid ] : null;
+        $name = '';
+        if ( $prog && '' !== (string) $r->season_id ) {
+            if ( ! isset( $season[ $sid ] ) ) {
+                $s              = maybe_unserialize( get_post_meta( $sid, '_seasons', true ) );
+                $season[ $sid ] = is_array( $s ) ? array_values( $s ) : array();
+            }
+            $idx  = (int) $r->season_id;
+            $name = isset( $season[ $sid ][ $idx ]['name'] ) ? trim( (string) $season[ $sid ][ $idx ]['name'] ) : '';
+        }
+        $thumb   = get_post_thumbnail_id( (int) $r->ID );
+        $items[] = array(
+            'id'           => (int) $r->ID,
+            'title'        => html_entity_decode( (string) $r->post_title, ENT_QUOTES, 'UTF-8' ),
+            'status'       => (string) $r->post_status,
+            'date'         => mysql2date( 'c', $r->post_date, false ),
+            'label'        => (string) $r->label,
+            'programId'    => $prog ? $prog[0] : 0,
+            'programTitle' => $prog ? html_entity_decode( $prog[1], ENT_QUOTES, 'UTF-8' ) : '',
+            'programType'  => $prog ? $prog[3] : '',
+            'season'       => $name,
+            'thumbnail'    => $thumb ? (string) wp_get_attachment_image_url( $thumb, 'medium' ) : '',
+            'permalink'    => 'publish' === $r->post_status ? (string) get_permalink( (int) $r->ID ) : '',
+        );
+    }
+
+    // Where the Move dialog may send episodes: every program with an episode
+    // container, newest first.
+    $targets = array();
+    foreach ( $programs as $sid => $p ) {
+        $targets[] = array( 'programId' => $p[0], 'title' => html_entity_decode( $p[1], ENT_QUOTES, 'UTF-8' ), 'status' => $p[2], 'showId' => (int) $sid );
+    }
+    usort( $targets, function ( $a, $b ) { return $b['programId'] - $a['programId']; } );
+
+    return new WP_REST_Response( array(
+        'status' => 'OK',
+        'data'   => array(
+            'items'    => $items,
+            'total'    => $total,
+            'counts'   => array( 'all' => $all, 'none' => $none ),
+            'page'     => $page,
+            'per_page' => $per_page,
+            'targets'  => $targets,
+        ),
+    ), 200 );
+}
+
+/** Episode ids from the body: unique positive ints, at most 200 per call. */
+function ams_afa_episode_ids( WP_REST_Request $req ) {
+    $ids = $req->get_param( 'ids' );
+    $ids = is_array( $ids ) ? array_values( array_unique( array_filter( array_map( 'intval', $ids ), function ( $i ) { return $i > 0; } ) ) ) : array();
+    return array_slice( $ids, 0, 200 );
+}
+
+/**
+ * Move episodes into a program's episode container and one of its seasons:
+ * the same filing a dashboard episode save does (ams_afa_sync_show_seasons
+ * with the picked season), after taking each one out of the season lists of
+ * the show it was in before. Never touches an address, a title or a status.
+ * Body: ids[], tv_show, season = { index, name } (omitted: the label decides).
+ */
+function ams_afa_episodes_move( WP_REST_Request $req ) {
+    $show = (int) $req->get_param( 'tv_show' );
+    if ( 'tv_show' !== get_post_type( $show ) || 'trash' === get_post_status( $show ) ) {
+        return new WP_REST_Response( array( 'status' => 'ERROR', 'message' => 'tv_show names no episode container' ), 400 );
+    }
+    $raw    = $req->get_param( 'season' );
+    $wanted = ( is_array( $raw ) && isset( $raw['index'], $raw['name'] ) ) ? array( 'index' => (int) $raw['index'], 'name' => (string) $raw['name'] ) : null;
+
+    $ids   = ams_afa_episode_ids( $req );
+    $start = microtime( true );
+    $moved = array(); $failed = array(); $left = array();
+    foreach ( $ids as $n => $id ) {
+        if ( ( microtime( true ) - $start ) > 15 ) {
+            $left = array_slice( $ids, $n );
+            break;
+        }
+        if ( 'episode' !== get_post_type( $id ) || ! current_user_can( 'edit_post', $id ) ) {
+            $failed[] = $id;
+            continue;
+        }
+        $old = (int) get_post_meta( $id, '_tv_show_id', true );
+        if ( $old > 0 && $old !== $show ) {
+            ams_afa_sync_show_seasons( $id, true ); // out of the old show's lists
+        }
+        update_post_meta( $id, '_tv_show_id', $show );
+        ams_afa_sync_show_seasons( $id, false, $wanted );
+        $moved[] = $id;
+    }
+    return new WP_REST_Response( array( 'status' => 'OK', 'data' => array( 'moved' => $moved, 'failed' => $failed, 'left' => $left ) ), 200 );
+}
+
+/** Move episodes to the trash (recoverable in wp-admin for 30 days). */
+function ams_afa_episodes_trash( WP_REST_Request $req ) {
+    $ids   = ams_afa_episode_ids( $req );
+    $start = microtime( true );
+    $done  = array(); $failed = array(); $left = array();
+    foreach ( $ids as $n => $id ) {
+        if ( ( microtime( true ) - $start ) > 15 ) {
+            $left = array_slice( $ids, $n );
+            break;
+        }
+        if ( 'episode' !== get_post_type( $id ) || ! current_user_can( 'delete_post', $id ) ) {
+            $failed[] = $id;
+            continue;
+        }
+        if ( 'trash' === get_post_status( $id ) || wp_trash_post( $id ) ) {
+            $done[] = $id;
+        } else {
+            $failed[] = $id;
+        }
+    }
+    return new WP_REST_Response( array( 'status' => 'OK', 'data' => array( 'trashed' => $done, 'failed' => $failed, 'left' => $left ) ), 200 );
 }
 
 /* ─────────── POST /wp-json/wp/v2/web/cache/purge  (dashboard → AMS Cache) ─── */
