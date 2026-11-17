@@ -5,6 +5,19 @@ general one: Session 14 is the public menu, Session 15 the public fast read
 path, Session 20 the public site's article sliders. Entries are chronological,
 not split by area, because most of them touch both.
 
+## PORT (2026-11-17, PM): infotainment e70c05b
+
+Commit 80db616: a program's description and poster now reach the WordPress
+watch page's "About <program>" box. The theme reads that box from the
+program's episode collection (tv_show), not the program (movie), so Save
+changes now writes the description and poster to the collection too, in
+parallel, and a new collection starts with them. Older programs need one
+re-save each. Why and how: infotainment's Session 74. Line breaks in that
+box collapse (theme CSS, parked by the owner).
+
+The Vercel standby runs 80db616 (promoted 2026-11-17); NOT on GitHub, Dokploy
+untouched. No Update log entry here: the page is infotainment only so far.
+
 ## PORT (2026-11-17): infotainment e30e948
 
 Commit a4db7f0: afa 1.33.0 (an episode whose address is taken gets the first
