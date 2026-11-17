@@ -5,6 +5,20 @@ general one: Session 14 is the public menu, Session 15 the public fast read
 path, Session 20 the public site's article sliders. Entries are chronological,
 not split by area, because most of them touch both.
 
+## PORT (2026-11-17): infotainment e30e948
+
+Commit a4db7f0: afa 1.33.0 (an episode whose address is taken gets the first
+free `-2`, `-3`; this site's edition, its own description and embed
+origins), the create-collection flash, a trashed program leaving the list at
+once, menu items added after the highest position, and Save order diffing
+against the numbers this screen just wrote. Why and how: infotainment's
+Session 73. The owner's report came from this site: a re-made "Soth
+Kimleng" S1E1 landed at /episode/soth-kimleng-s1e1-3/ because a leftover
+live test episode held program/soth-kimleng/s1e1.
+
+The Vercel standby runs a4db7f0 (promoted 2026-11-17); NOT on GitHub, Dokploy
+untouched. The Update log page is NOT here yet (infotainment only, waiting).
+
 ## PORT (2026-11-13 to 11-14): infotainment's later work, up to 7a3d7a6
 
 After the big port below, each later infotainment change was brought over as
