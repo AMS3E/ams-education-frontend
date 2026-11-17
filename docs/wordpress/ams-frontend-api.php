@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AMS Frontend API
  * Description: General-purpose endpoints for the AMS Education Next.js frontend (add new ones here as needed). Read-only + a standalone hero-slider embed + the homepage featured-program picker + anonymous REST commenting + per-user login tokens for authenticated writes + program custom-meta exposed to REST + skips AMS Cache's synchronous page warmer on dashboard writes (96s -> under 1s). Self-contained — deactivate/delete anytime with zero effect on anything else.
- * Version:     1.32.0
+ * Version:     1.33.0
  * Author:      Soth Kimleng
  *
  * Standalone "add endpoints as needed" API file, separate from the legacy
@@ -143,6 +143,15 @@
  *        (ams_afa_slider_alias) rather than from a hand-kept list.
  *
  * ── Behaviour changes ────────────────────────────────────────────────────────
+ *  Numbered episode address (1.33.0): when an episode's address
+ *        program/<program>/s1e1 already belongs to another LIVE post, the
+ *        episode now takes the first free program/<program>/s1e1-2, -3, ...
+ *        instead of staying at /episode/<slug>/ (economy and education,
+ *        2026-11-17: a leftover test episode of a trashed "Soth Kimleng" held
+ *        s1e1, so the new program's S1E1 got none). The number is a visible
+ *        sign that another episode holds the plain address. Owner's pick A:
+ *        the first free number, counted on the address alone.
+ *
  *  EDUCATION EDITION (2026-11-13): infotainment's 1.31.0 as-is, except the
  *        embed origins (ams_afa_embed_origins). Education's own line ran
  *        1.22.5 -> 1.23.0 (the article placeholder, = infotainment 1.24.0) ->
@@ -304,7 +313,7 @@ function ams_afa_hero_aliases() {
 /** Bumped on every release. Part of the embed cache key, so shipping a new
  *  version invalidates every cached frame rather than leaving stale HTML (and a
  *  stale AMS_PARENTS list) behind a deploy. */
-define( 'AMS_AFA_VERSION', '1.23.0' );
+define( 'AMS_AFA_VERSION', '1.33.0' );
 
 /** How long a rendered embed is reused server-side. The cost it avoids is a
  *  ~3.7s WordPress boot; the price is that a slider edited in wp-admin takes up
@@ -2384,6 +2393,13 @@ function ams_afa_program_address( $post ) {
  * touches an address that exists (typed or written here before); skips one
  * another post already holds. Clears the same Custom Permalinks cache keys as
  * the program writer above.
+ *
+ * 1.33.0. When another LIVE post holds that address, the episode no longer
+ * gives up: it takes the first free `<address>-2`, `-3`, ... (owner's pick,
+ * 2026-11-17), so a duplicate shows itself in the address instead of the
+ * episode falling back to /episode/<slug>/. Trashed holders still lose their
+ * address (1.30.0), so after the old episode goes to the trash a save of the
+ * numbered one does NOT move it back: a live address is never rewritten.
  */
 add_action( 'rest_after_insert_episode', 'ams_afa_episode_address', 25, 1 );
 
@@ -2424,11 +2440,17 @@ function ams_afa_episode_address( $post ) {
         }
         $base = 'program/' . $movie_slug;
     }
-    $address = $base . '/s' . $season . 'e' . $number;
-    $taken   = ams_afa_address_holder( $address, $post->ID );
-    if ( $taken ) {
-        error_log( '[ams-afa] episode address ' . $address . ' already belongs to post ' . $taken . '; episode ' . $post->ID . ' keeps /episode/' );
-        return;
+    $plain   = $base . '/s' . $season . 'e' . $number;
+    $address = $plain;
+    for ( $n = 2; ams_afa_address_holder( $address, $post->ID ); $n++ ) {
+        if ( $n > 99 ) {
+            error_log( '[ams-afa] episode address ' . $plain . ' and -2..-99 all taken; episode ' . $post->ID . ' keeps /episode/' );
+            return;
+        }
+        $address = $plain . '-' . $n;
+    }
+    if ( $address !== $plain ) {
+        error_log( '[ams-afa] episode address ' . $plain . ' already taken; episode ' . $post->ID . ' gets ' . $address );
     }
     update_post_meta( $post->ID, 'custom_permalink', $address );
     foreach ( array( $address, $address . '/' ) as $path ) {

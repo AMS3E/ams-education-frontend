@@ -188,8 +188,9 @@ export async function reorderMenuItems(updates: { id: number; order: number }[])
  * `position` is not optional in practice: WordPress's menu-items controller
  * defaults menu_order to 1, so an item created without one jumps to the FRONT
  * of the menu (measured — a test item landed ahead of ស្ថាបត្យកម្មសកល in the
- * live strip). The screen passes the current item count so a new entry appends
- * where the person adding it expects.
+ * live strip). The screen passes one past the HIGHEST position number in the
+ * menu (not the item count: removals leave gaps, 2026-11-17) so a new entry
+ * appends where the person adding it expects.
  */
 export async function addMenuItem(menuId: number, label: string, link: MenuLink, position?: number): Promise<ActionResult> {
   const t = await getT();

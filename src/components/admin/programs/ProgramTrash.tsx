@@ -9,7 +9,7 @@ import { DeleteButton } from "../ui";
 import { startLegacyRefresh } from "../LegacySiteChip";
 import { useProgramEdit } from "./ProgramEditContext";
 import { trashProgramAction } from "@/lib/admin/program-actions";
-import { adminKeys } from "@/lib/admin/queries";
+import { adminKeys, type ProgramsPayload } from "@/lib/admin/queries";
 import { useT } from "../i18n";
 
 /** "Move to trash…" at the foot of the program's edit dialog: the two-step
@@ -42,8 +42,12 @@ export default function ProgramTrash() {
     // legacy site (afa 1.17.1 reconstructs the pre-trash URL). Fire-and-forget:
     // the purge survives the navigation below.
     if (published) startLegacyRefresh(program.id);
-    // The action busted the BFF tag; drop the client list cache too, or the
-    // list would paint the trashed program again from its 30min entry.
+    // Take it out of the browser's copy of the list NOW: the list paints that
+    // copy first and only drops the program when its re-read lands, seconds
+    // later (owner, 2026-11-17). Then mark the copy stale so it re-reads.
+    queryClient.setQueryData<ProgramsPayload>(adminKeys.programs, (old) =>
+      old ? { ...old, items: old.items.filter((p) => p.id !== program.id) } : old,
+    );
     await queryClient.invalidateQueries({ queryKey: adminKeys.programs });
     router.push("/admin/programs");
   };

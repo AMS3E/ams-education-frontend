@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { css } from "@/styled-system/css";
 import { ac } from "../tokens";
 import { Icon } from "../icons";
@@ -74,6 +74,10 @@ export default function EpisodesList({
   programTitle: string;
 }) {
   const router = useRouter();
+  // The page re-read after the episode collection is made: until it lands the
+  // server data still says "no collection", so the card keeps "Creating…" up
+  // rather than flashing its button again for a few seconds (owner, 2026-11-17).
+  const [reloading, startReload] = useTransition();
   const t = useT();
   const seasonTitle = (s: ShowSeason) => seasonName(s, t);
   // Episode writes only matter to the legacy site when the PROGRAM is live.
@@ -236,7 +240,12 @@ export default function EpisodesList({
     return (
       <section aria-label={t("common.episodes")}>
         {header}
-        <CreateShowCard programId={programId} programTitle={programTitle} onCreated={() => router.refresh()} />
+        <CreateShowCard
+          programId={programId}
+          programTitle={programTitle}
+          onCreated={() => startReload(() => router.refresh())}
+          reloading={reloading}
+        />
       </section>
     );
   }
@@ -927,15 +936,18 @@ function VideoPreview({ url, title }: { url: string; title: string }) {
 
 /* --- state 1: no episode collection yet ------------------------------------ */
 
-function CreateShowCard({ programId, programTitle, onCreated }: { programId: number; programTitle: string; onCreated: () => void }) {
+function CreateShowCard({ programId, programTitle, onCreated, reloading }: { programId: number; programTitle: string; onCreated: () => void; reloading: boolean }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  // "Creating…" lasts until the page has re-read the program, not only until
+  // WordPress answers: the card unmounts when the fresh data says linked.
+  const creating = requesting || reloading;
   const [error, setError] = useState<string | null>(null);
 
   const create = async () => {
     setConfirming(false);
-    setCreating(true);
+    setRequesting(true);
     setError(null);
     try {
       const res = await createShowAction(programId);
@@ -947,7 +959,7 @@ function CreateShowCard({ programId, programTitle, onCreated }: { programId: num
     } catch (e) {
       setError(e instanceof Error && e.message ? t("programs.requestFailedMsg", { message: e.message }) : t("programs.requestFailedConsole"));
     } finally {
-      setCreating(false);
+      setRequesting(false);
     }
   };
 

@@ -14,7 +14,7 @@ The source of every plugin we wrote lives in `docs/wordpress/` in this repositor
 
 | Plugin | Repo version | Live on infotainment | What breaks without it |
 |---|---|---|---|
-| AMS Frontend API | 1.32.0 | 1.31.0, active | Sign-in, every save, programs and seasons |
+| AMS Frontend API | 1.33.0 | 1.32.0, active | Sign-in, every save, programs and seasons |
 | AMS Fast Read API | 1.12.1 | 1.12.1, installed and **deactivated on purpose** | Lists turn slow, views numbers disappear |
 | AMS Permalink | 1.0.0 | 1.0.0, active | New article addresses and old-link forwarding |
 | AMS Ads Manager | 3.0.0 | 3.0.0, active | Every Damrei ad and the MSA popup |
@@ -28,6 +28,7 @@ What the dashboard uses it for:
 
 - **Sign-in.** `web/login` checks a real WordPress username and password and hands back a signed token valid for 12 hours. Every later request carries that token in an `X-AMS-Token` header, and the plugin makes WordPress run the request as that person, with that person's permissions.
 - **Programs and episodes.** It exposes the program fields MasVideos keeps hidden (video source, run time, release date, season), gives roles the program-editing rights MasVideos never granted, keeps a show's season list in step when an episode is saved, and serves `web/tv-show-seasons` and `web/tv-show-seasons/delete`.
+- **Program and episode addresses.** A program made in the dashboard gets `/program/<name>`, and its published episodes get `/program/<name>/s1e1`. When another live episode already has that address, the new one gets `s1e1-2`, `-3` and so on (1.33.0), so a number at the end means a duplicate somewhere. An address that exists is never changed.
 - **Cache refresh.** `web/cache/purge` clears AMS Cache for an article and every page that lists it after a publish. `web/cache/flush` empties the whole cache after a menu change.
 - **Fast saves.** On dashboard saves it skips AMS Cache's page warmer and the theme's per-episode purge. Without that, deleting an article took about 97 seconds and saving an episode about 139 seconds; with it, both take 4 to 5 seconds.
 - **Smaller jobs.** A new article's id the moment the editor opens (`web/post-placeholder`, which stops duplicate drafts), the post template list, the roles list, the featured program setting, the profile picture field, and your own numbers on the Profile page (`web/my-stats`).
@@ -36,9 +37,9 @@ What the dashboard uses it for:
 
 **Source:** `docs/wordpress/ams-frontend-api.php`, a single file. Build the zip with `build-frontend-api-zip.ps1`.
 
-**Other sites:** economy and education run older builds (last recorded: economy 1.26.0, education 1.24.0). They still carry the two season bugs fixed here in 1.25.1 and 1.25.2.
+**Other sites:** economy and education run their own builds of the same code (1.32.0 on all three since 2026-11-14), each with its own description and embed origins.
 
-> **Version line drift.** The `Version:` line in the header says 1.32.0, while the `AMS_AFA_VERSION` constant further down still says 1.23.0. The header is what wp-admin shows. The constant only feeds a cache key, so bump both when you release.
+> **Two version numbers.** The `Version:` line in the header and the `AMS_AFA_VERSION` constant further down both say 1.33.0. The header is what wp-admin shows. The constant only feeds a cache key, so bump both when you release.
 
 > **The token secret.** Tokens are signed with a key derived from WordPress's own salts in `wp-config.php`. Changing a user's password cancels all of that user's tokens. Changing the salts cancels everyone's.
 

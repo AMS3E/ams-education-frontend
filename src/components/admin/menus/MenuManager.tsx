@@ -163,6 +163,11 @@ export default function MenuManager({
   const [overrides, setOverrides] = useState<Record<number, Override>>({});
   const [pending, setPending] = useState<Record<number, true>>({});
   const [adds, setAdds] = useState<(Card & { done: boolean })[]>([]);
+  /** Position numbers this screen wrote since the last fetch. Re-reading the
+   *  menu takes ~8s; a second Save order inside that window compared against
+   *  the OLD numbers, skipped rows that did need a write, and an item landed
+   *  one place off (owner, 2026-11-17). Save order compares against these. */
+  const [written, setWritten] = useState<Record<number, number>>({});
   const [removed, setRemoved] = useState<Record<number, true>>({});
   const [drawer, setDrawer] = useState<DrawerState | null>(null);
   const [delBusy, setDelBusy] = useState(false);
@@ -216,6 +221,7 @@ export default function MenuManager({
     setOverrides((o) => Object.fromEntries(Object.entries(o).filter(([id]) => pending[Number(id)])));
     setAdds((a) => a.filter((x) => !x.done));
     setRemoved({});
+    setWritten({});
   }
 
   const flashSaved = (text = t("status.saved")) => {
@@ -254,7 +260,7 @@ export default function MenuManager({
     // positions one ~1s request at a time, so a one-place move is 2 writes,
     // not the whole menu.
     const ids = orderIds;
-    const current = new Map(items.map((i) => [i.id, i.order]));
+    const current = new Map(items.map((i) => [i.id, written[i.id] ?? i.order]));
     const updates = ids.map((id, index) => ({ id, order: index + 1 })).filter((u) => current.get(u.id) !== u.order);
     setError(null);
     if (!updates.length) {
@@ -264,6 +270,7 @@ export default function MenuManager({
     setOrderSaving(true);
     const res = await reorderMenuItems(updates);
     setOrderSaving(false);
+    if (res.ok) setWritten((w) => ({ ...w, ...Object.fromEntries(updates.map((u) => [u.id, u.order])) }));
     if (!res.ok) {
       // The draft stays on screen: the work isn't lost, and the refetch tells
       // a retry which rows already landed.
@@ -503,14 +510,19 @@ export default function MenuManager({
     const program = draft.programId;
     const url = program ? "" : draft.url.trim();
     const link: MenuLink = program ? { program } : { url };
+    // The end of the menu = past the HIGHEST number in it, not count + 1: a
+    // removal leaves a gap (WordPress renumbers nothing), so the last item can
+    // hold a number above the count and count + 1 sorted the new item in front
+    // of it (owner, 2026-11-17). Adds whose re-read hasn't landed yet count too.
+    const endOrder = Math.max(realCount, ...items.map((i) => written[i.id] ?? i.order)) + adds.length + 1;
     tempSeq.current += 1;
     const tempId = -tempSeq.current;
     setDrawer(null);
     setAdds((a) => [...a, { id: tempId, label, url, program, icon: draft.icon?.url ?? "", iconId: draft.icon?.id ?? 0, pending: true, item: null, done: false }]);
 
-    // Position = the end of the menu; without one WordPress puts a new item
-    // FIRST (see addMenuItem).
-    const res = await addMenuItem(menu.id, label, link, realCount + 1);
+    // Position = the end of the menu (endOrder above); without one WordPress
+    // puts a new item FIRST (see addMenuItem).
+    const res = await addMenuItem(menu.id, label, link, endOrder);
     if (!res.ok || !res.id) {
       setAdds((a) => a.filter((x) => x.id !== tempId));
       setDrawer({ id: "new", draft, error: res.error ?? t("programs.itemAddFailed") });
