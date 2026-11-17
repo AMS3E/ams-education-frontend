@@ -12,6 +12,7 @@ import {
   updateProgramStatus,
   createProgram,
   createShowForProgram,
+  syncShowAbout,
   createEpisode,
   updateEpisode,
   readEpisodeForEdit,
@@ -119,7 +120,13 @@ export async function createShowAction(programId: number): Promise<ProgramCreate
     if (program.showId > 0) return { ok: true, id: program.showId }; // already linked — idempotent
     if (!program.slug) return { ok: false, error: t("programs.errNoSlug") };
 
-    const { showId } = await createShowForProgram({ id: program.id, title: program.title, slug: program.slug });
+    const { showId } = await createShowForProgram({
+      id: program.id,
+      title: program.title,
+      slug: program.slug,
+      description: program.description,
+      posterId: program.posterId,
+    });
     return { ok: true, id: showId };
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");
@@ -434,16 +441,21 @@ async function bustProgram(id: number, nowPublished: boolean, statusChanged: boo
 }
 
 /**
- * Save the Details form. `status` is optional: omitted, the program keeps
+ * Save the Details form. `opts.status` is optional: omitted, the program keeps
  * whatever status it has (the plain Save); set, this is also the
  * Publish/Unpublish action, so the fields on screen are saved in the same
  * write rather than being silently dropped.
+ *
+ * `opts.showId` is a movie-program's episode collection. Its description and
+ * poster are written alongside the movie (see syncShowAbout: the WordPress
+ * watch page's About box reads the collection, not the movie). The two writes
+ * go out together, so the save takes as long as the slower one, not both.
  */
 export async function saveProgramAction(
   type: ProgramType,
   id: number,
   payload: ProgramPayload,
-  status?: "draft" | "publish",
+  opts: { status?: "draft" | "publish"; showId?: number } = {},
 ): Promise<ProgramSaveResult> {
   const t = await getT();
   const title = payload.title.trim();
@@ -452,18 +464,29 @@ export async function saveProgramAction(
   const releaseTs = isoDateToTs(payload.releaseDate);
   if (releaseTs === null) return { ok: false, error: t("programs.releaseDateFormat") };
 
+  const { status } = opts;
+  // A tv_show program IS its own collection: the write below already lands there.
+  const showId = type === "movie" && opts.showId && opts.showId > 0 && opts.showId !== id ? opts.showId : 0;
+
+  let savedStatus: string;
+  let showErr: unknown = null;
   try {
-    const saved = await updateProgram(type, id, {
-      title,
-      description: payload.description,
-      releaseTs,
-      schedule: payload.schedule.trim(),
-      posterId: payload.posterId,
-      backdropId: payload.backdropId,
-      status,
-    });
-    await bustProgram(id, saved.status === "publish", status !== undefined);
-    return { ok: true, status: saved.status };
+    const [movieRes, showRes] = await Promise.allSettled([
+      updateProgram(type, id, {
+        title,
+        description: payload.description,
+        releaseTs,
+        schedule: payload.schedule.trim(),
+        posterId: payload.posterId,
+        backdropId: payload.backdropId,
+        status,
+      }),
+      showId ? syncShowAbout(showId, { description: payload.description, posterId: payload.posterId }) : Promise.resolve(),
+    ]);
+    if (movieRes.status === "rejected") throw movieRes.reason;
+    savedStatus = movieRes.value.status;
+    if (showRes.status === "rejected") showErr = showRes.reason;
+    await bustProgram(id, savedStatus === "publish", status !== undefined);
   } catch (e) {
     if (e instanceof AdminAuthError) redirect("/login");
     return {
@@ -474,6 +497,16 @@ export async function saveProgramAction(
           : t("programs.couldntSave"),
     };
   }
+
+  // The program saved but its collection didn't: the dashboard is right and
+  // the website's About box is not. Saving again redoes both, harmlessly.
+  if (showErr) {
+    if (showErr instanceof AdminAuthError) redirect("/login");
+    const msg = showErr instanceof Error ? `${showErr.name}: ${showErr.message}` : String(showErr);
+    console.warn(`[saveProgram] About copy to collection ${showId} failed: ${msg}`);
+    return { ok: false, error: t("programs.errAboutSync") };
+  }
+  return { ok: true, status: savedStatus };
 }
 
 /** Publish / unpublish without touching the fields — the top bar's status

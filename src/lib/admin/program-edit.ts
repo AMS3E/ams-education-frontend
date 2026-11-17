@@ -305,6 +305,35 @@ export async function updateProgram(
   return data;
 }
 
+/**
+ * Copy a movie-program's description and poster onto its episode collection
+ * (the `tv_show` its `_khi_tv_show_id` points at).
+ *
+ * Why: the WordPress theme's watch page (vodi-child
+ * `video-page/page/movie-watch-page.php`) draws its "About <program>" box from
+ * the COLLECTION, not the movie: `khi_show_id_for_queried_object()` resolves a
+ * movie to its show, then the box prints that show's post_excerpt (falling
+ * back to post_content) and its featured image. The dashboard only ever wrote
+ * the movie, so a new program's box stayed empty and an old one kept whatever
+ * was typed into the collection in wp-admin years ago (owner report on infotainment,
+ * 2026-11-17, "Why Us, Why Now?" #230009 → show #230012).
+ *
+ * tv_show supports `excerpt` and `thumbnail` (MasVideos registers both), so
+ * core REST takes them. post_content is left alone, as on the movie: clearing
+ * the description lets an old collection's body text show through again.
+ */
+export async function syncShowAbout(
+  showId: number,
+  w: { description: string; posterId: number },
+): Promise<void> {
+  await adminFetch(`/wp/v2/tv_show/${showId}`, {
+    method: "POST",
+    body: { excerpt: w.description, featured_media: w.posterId },
+    // An old collection may be PUBLISHED, which runs the publish-path hooks.
+    timeoutMs: CREATE_TIMEOUT,
+  });
+}
+
 /** Status-only flip, for the top bar's Publish/Unpublish when no Details form
  *  is mounted (the Episodes tab). Touches nothing else on the post. */
 export async function updateProgramStatus(
@@ -397,10 +426,23 @@ export async function createProgram(w: ProgramCreateWrite): Promise<{ id: number
  * not list draft shows; episodes created from this dashboard set
  * `_tv_show_id` directly and don't use it.
  */
-export async function createShowForProgram(movie: { id: number; title: string; slug: string }): Promise<{ showId: number }> {
+export async function createShowForProgram(movie: {
+  id: number;
+  title: string;
+  slug: string;
+  /** Carried over so the watch page's About box starts filled (see syncShowAbout). */
+  description: string;
+  posterId: number;
+}): Promise<{ showId: number }> {
   const { data: show } = await adminFetch<{ id: number }>(`/wp/v2/tv_show`, {
     method: "POST",
-    body: { title: movie.title, slug: `${movie.slug}-show`, status: "draft" },
+    body: {
+      title: movie.title,
+      slug: `${movie.slug}-show`,
+      status: "draft",
+      excerpt: movie.description,
+      ...(movie.posterId ? { featured_media: movie.posterId } : {}),
+    },
     timeoutMs: CREATE_TIMEOUT,
   });
 

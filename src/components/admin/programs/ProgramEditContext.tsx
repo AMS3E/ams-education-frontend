@@ -152,7 +152,7 @@ export default function ProgramEditProvider({
       setSaving(true);
       setSaveMsg(null);
       try {
-        const res = await saveProgramAction(base.type, base.id, payload);
+        const res = await saveProgramAction(base.type, base.id, payload, { showId: base.showId });
         if (!res.ok) {
           setPatch(null);
           setSaveMsg({ kind: "err", text: res.error ?? t("programs.saveFailed") });
